@@ -1,0 +1,295 @@
+# Production RAG blueprint
+
+This file is the living design record for the production retrieval system in
+`multiagent-ai`. Update it whenever a design choice, implementation step, or
+verification result changes. Future work should start here.
+
+## Goal
+
+Build a production-style retrieval-augmented generation (RAG) system in two
+phases:
+
+1. **Ingestion** turns source files into section-aware chunks, attaches a full
+   metadata record to every chunk, embeds the chunk, and writes it into an
+   approximate nearest-neighbor (ANN) index.
+2. **Generation** filters that index by metadata, runs semantic search, reranks
+   the candidates, writes a grounded answer, and scores the result with an
+   evaluator.
+
+The voice assistant in `eatncodee/Real-Time-Full-Duplex-Voice-RAG-Assistant` is
+the boilerplate. Speech, barge-in, and the browser UI stay there. This repo
+takes the document path and replaces the parts that are too weak for a
+production index.
+
+## What we kept from the voice assistant
+
+| Piece | Source | What we do with it |
+| --- | --- | --- |
+| Settings object loaded from the environment | `app/config.py` | Keep the shape. Rename the ambiguous `key` env var to `GEMINI_API_KEY`, and still accept `key` so old environments work. |
+| Persistent Chroma collection | `app/database.py` | Keep Chroma as the vector store. Configure HNSW explicitly and stop using a bare `except`. |
+| Gemini embeddings | `app/services/embedding.py` | Keep the Gemini embedding call. Batch it, and add a local hashing embedder so ingestion, search, and tests run with no API key. |
+| PDF, DOCX, and TXT loading | `app/services/file_process.py` | Keep the formats. Load PDFs page by page so chunk metadata can store page numbers. Add Markdown. |
+| Character chunking with a sentence break | `chunk_text` | Replace it. Fixed windows cut through sections and stored almost no metadata. |
+| Embedding then `collection.add` | `app/routes/documents.py` | Keep the write path. Upsert by source so a re-ingest does not leave stale chunks. The voice route `router.get("/count")` was missing `@`; we do not copy that bug. |
+| Grounded answer prompt | `generate_answer` in `app/services/rag.py` | Keep the idea of answering from retrieved context. Require citations and an insufficient-context reply. |
+| Tool-style document search | `search_documents` | Keep search as a callable step in the generation pipeline. Return structured hits with scores and metadata instead of a joined string. |
+
+Voice-only pieces (Sarvam, Cartesia, VAD, WebSocket duplex, filler audio) are
+out of scope.
+
+## Architecture
+
+```
+files (pdf, docx, txt, md)
+        |
+        v
+  loaders.page text
+        |
+        v
+  section-aware chunker
+        |
+        v
+  chunk + full metadata + contextual text
+        |
+        v
+  embedder (Gemini, or local hash when no key)
+        |
+        v
+  Chroma HNSW collection   <-- ANN index
+        |
+        v
+  metadata filter + semantic query
+        |
+        v
+  hybrid reranker (semantic + BM25 + section match)
+        |
+        v
+  grounded generator (Gemini, or extractive fallback)
+        |
+        v
+  evaluator (faithfulness, relevance, context precision/recall, hit rate)
+```
+
+Public entry point: `ProductionRAG` in `src/multiagent_ai/rag.py`.
+
+- `ingest(path)` runs phase 1.
+- `query(question, filters)` runs phase 2.
+- `evaluate(samples)` runs phase 2 and then the evaluator.
+
+A CLI (`ingest`, `query`, `eval`, `stats`, `serve`) and a small FastAPI app
+call the same object.
+
+## Phase 1 — ingestion
+
+### Loading
+
+- PDF: one page of text per page, via `pypdf`.
+- DOCX: paragraph text as a single page.
+- TXT and Markdown: decode UTF-8. Markdown structure is recovered by the
+  chunker, not by the loader.
+
+The loader never chunks. It only produces a `LoadedDocument` with a stable
+`source` name, a `doc_id`, a file type, and pages.
+
+### Section-aware chunking
+
+Headings are detected from the text itself:
+
+- Markdown `#` headings, level 1–6.
+- Numbered headings such as `1.2 Refunds`.
+- Underlines (`===` for level 1, `---` for level 2).
+- Short ALL-CAPS lines.
+
+A heading stack builds a path like `Handbook > Refund Policy > Timeline`.
+Chunk windows never cross a section boundary. A section shorter than the
+target size becomes one chunk. Longer sections split on a paragraph or
+sentence boundary, then overlap by a fixed number of characters inside that
+same section. Empty sections are dropped.
+
+Each stored chunk is prefixed with `[section path]` so the embedding and the
+reader both see where the passage sits. Structured fields are still stored
+separately so filters do not depend on parsing that prefix.
+
+Page markers (`@@PAGE:n@@`) are inserted between PDF pages before parsing and
+are not treated as content. `page_start` and `page_end` on each chunk come
+from those markers.
+
+### Metadata on every chunk
+
+Chroma metadata values are scalars, plus one list (`section_titles`) so a section filter can use list membership. Every chunk stores:
+
+| Field | Meaning |
+| --- | --- |
+| `source` | File name relative to the ingest root |
+| `doc_id` | Stable hash of `source` |
+| `file_type` | `pdf`, `docx`, `txt`, or `md` |
+| `section_title` | Title of the section that owns the chunk |
+| `section_path` | Ancestor titles joined with ` > ` |
+| `section_titles` | List of those titles. Chroma metadata `$contains` is list membership, not a substring, so section filters use this field. |
+| `section_level` | Heading depth, `0` for an untitled document |
+| `chunk_index` | Index of the chunk inside the document |
+| `chunk_in_section` | Index of the chunk inside its section |
+| `section_chunk_count` | How many chunks that section produced |
+| `char_start`, `char_end` | Body offsets in the document text |
+| `page_start`, `page_end` | Inclusive page numbers, `0` when unknown |
+| `token_estimate` | `len(body) / 4`, at least 1 |
+| `content_hash` | SHA-256 of the contextual chunk text |
+| `ingested_at` | UTC timestamp |
+
+Re-ingest deletes existing rows for that `source`, then inserts the new
+chunks. The index does not accumulate obsolete sections after an edit.
+
+### Embeddings
+
+- `gemini`: `gemini-embedding-001` through the Google GenAI client, batched,
+  with `output_dimensionality` fixed at 768 so the index width stays stable.
+- `local-hash`: signed feature hashing of word unigrams and bigrams into 384
+  dimensions, L2-normalized. This is the offline and test embedder. It is a
+  real vector space (similar wording lands nearby) and it does not pretend to
+  be Gemini.
+- `auto`: Gemini when `GEMINI_API_KEY` or `key` is set, otherwise local-hash.
+
+A collection records `embedding_provider` and `embedding_dim`. Opening it with
+a different provider or width raises, because mixing those vectors would make
+ANN search meaningless.
+
+### ANN index
+
+Chroma's HNSW index is created with explicit parameters:
+
+- `hnsw:space` = `cosine`
+- `hnsw:M` = 16
+- `hnsw:construction_ef` = 200
+- `hnsw:search_ef` = 100
+
+Cosine distance from Chroma is converted to similarity with `1 - distance`
+before reranking. `search_ef` is the query-time accuracy knob: higher finds
+better neighbors and costs more comparisons.
+
+These parameters are stored on the collection at creation. Chroma does not
+rebuild HNSW when metadata is edited later, so changing them means creating a
+new collection and re-ingesting.
+
+## Phase 2 — generation
+
+### Metadata filtering
+
+Filters are applied **before** the ANN probe, in Chroma's `where` clause, so
+the neighbor search only walks eligible rows.
+
+Supported filters: `source` (exact or list), `file_type`, `section_titles`
+contains a heading, `section_level` at most, `page_start` at least, `page_end`
+at most. A section filter matches a full heading in the path, such as
+`Refund Policy`, rather than an arbitrary substring. Chroma's metadata
+`$contains` operator checks list membership. Substring search on a string
+metadata field returns no rows.
+
+The CLI also accepts `source:handbook.md file_type:md` and `--section "Refund Policy"`. The one-line filter expression splits on spaces, so a multi-word heading goes through `--section`.
+
+### Semantic search
+
+The query is embedded with the same provider as the index. The store asks the
+ANN index for `candidate_k` neighbors (default 20) under the metadata filter.
+If the collection is smaller than `candidate_k`, the request is clamped to the
+collection size. A filter that matches nothing returns no hits.
+
+### Reranker
+
+The hybrid reranker rescores those candidates:
+
+```
+0.60 * semantic similarity
++ 0.30 * normalized BM25
++ 0.10 * token overlap with the section title
+```
+
+BM25 uses `k1 = 1.5` and `b = 0.75` over the candidate set only. That is the
+right scope for a reranker: the ANN index already did the recall step.
+
+Candidates below 45% of the best rerank score are dropped before the
+diversity pass. A light maximal-marginal-relevance pass then keeps `top_k`
+chunks (default 5). A chunk that mostly repeats an already chosen chunk is
+penalized, so the context window is not filled with overlap copies from the
+same section.
+
+The offline extractive generator quotes a sentence only when at least 34% of
+the query's content words appear in it. Stopwords do not count. The
+`[section path]` prefix is removed before that check.
+
+`CrossEncoderReranker` is the optional second-stage model hook. It is not the
+default, because a cross-encoder download should be an explicit choice. The
+hybrid reranker always runs.
+
+### Generator
+
+The production generator calls Gemini (`gemini-2.5-flash` by default) through
+the OpenAI-compatible endpoint, matching the voice assistant's chat client.
+The prompt requires the model to use only the retrieved chunks, cite
+`[source | section_path | chunk_index]`, and say when the context is not
+enough.
+
+When no API key is configured, the extractive generator returns the
+highest-overlap sentences from the reranked chunks and attaches the same
+citation form. It does not invent text. Tests and local demos use this path.
+
+### Evaluator
+
+The heuristic evaluator does not need a judge model:
+
+- **Faithfulness**: share of answer sentences supported by some context, where
+  support means token overlap or embedding cosine above a threshold.
+- **Answer relevance**: cosine similarity between the question and the answer.
+- **Context precision**: share of retrieved chunks whose embedding is close to
+  the question.
+- **Context recall**: share of ground-truth sentences supported by the
+  retrieved context. Omitted when no ground truth is given.
+- **Retrieval hit rate**: `1` when a retrieved chunk's section path contains
+  the expected section, or its id is in the expected id list. Omitted when no
+  expectation is given.
+
+The composite score averages the metrics that were computed. An optional LLM
+judge asks Gemini for the same rubric as JSON. Parse failures raise; they do
+not silently become a high score.
+
+## Package layout
+
+```
+src/multiagent_ai/
+  config.py            environment and index settings
+  models.py            documents, chunks, hits, answers, eval samples
+  rag.py               ProductionRAG facade
+  cli.py               ingest, query, eval, stats, serve
+  api.py               HTTP wrapper around the facade
+  ingestion/           loaders, section chunker, ingest pipeline
+  indexing/            embeddings, metadata filters, Chroma ANN store
+  generation/          reranker, generators, query pipeline
+  evaluation/          heuristic evaluator and optional LLM judge
+docs/BLUEPRINT.md      this file
+AGENTS.md              instructions for an agent working in this repo
+SKILLS.md              ingest, generate, and evaluate skills
+```
+
+## Decisions
+
+1. Section boundaries are hard. A short section stays its own chunk so the
+   metadata still names the right heading. Merging neighbors would improve
+   token packing and damage filtering.
+2. The local embedder is hashed n-grams, not a silent call to a hosted model.
+   Quality is lower than Gemini. The collection records which one was used.
+3. Reranking is hybrid by default. A cross-encoder interface is present for a
+   later model, and it is not required to ship or test the pipeline.
+4. The voice assistant's fixed 1000-character window is not reused. The new
+   default is 800 characters with 120 characters of overlap inside a section.
+5. Python stays on 3.14 because that is the version pinned in this repo.
+
+## Action log
+
+| When | Step | Outcome |
+| --- | --- | --- |
+| 2026-10-10 | Read this repo | Empty package `multiagent_ai` on Python 3.14, `uv` build, no RAG code yet. |
+| 2026-10-10 | Read the voice assistant | Useful pieces are config, Chroma, Gemini embeddings, file loading, flat chunking, and grounded generation. Chunk metadata is only `source` and `chunk_no`. Search discards scores and metadata. Embeddings are one call per string. `router.get("/count")` is missing its decorator. |
+| 2026-10-10 | Design | Two-phase pipeline above. Documented here before implementation so the code follows one metadata schema and one search order: filter, ANN, rerank, generate, evaluate. |
+| 2026-10-10 | Implement | Added ingestion, HNSW store, hybrid rerank, grounded generation, heuristic evaluator, CLI, and HTTP API. Dependencies installed with `uv` on Python 3.14. |
+| 2026-10-10 | Chroma filter check | Metadata `$contains` is list membership, not a substring. A string `section_path` filter returned no rows. Chunks now store `section_titles` and section filters use that list. |
+| 2026-10-10 | Answer quality | The first end-to-end query quoted the remote-work sentence inside a refund answer because any shared stopword counted as overlap, and `top_k` kept every chunk in a 3-chunk index. Extractive quotes now require content-word coverage of 0.34. The reranker drops candidates below 45% of the best score. |
+| 2026-10-10 | Verification | `uv run pytest`: 13 passed. CLI ingest of `examples/corpus` wrote 3 chunks with `local-hash`. The refund query returned only the Refund Policy chunk and cited the 30-day sentence. `--section "Remote Work"` returned only that section. `eval` on both questions: faithfulness 1.0, context precision 1.0, context recall 1.0, retrieval hit rate 1.0. Answer relevance stays near 0.2 with the hashing embedder, which is expected; that metric is cosine in a hashed bag-of-words space, not a Gemini space. `stats` showed cosine HNSW with M 16, construction ef 200, search ef 100. |

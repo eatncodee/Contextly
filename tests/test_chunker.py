@@ -1,0 +1,79 @@
+from multiagent_ai.ingestion.chunker import chunk_document
+from multiagent_ai.models import LoadedDocument, Page
+
+HANDBOOK = """# Company Handbook
+
+## Refund Policy
+
+Customers may request a refund within 30 days of purchase. Refunds are issued to the original payment method.
+
+## Remote Work
+
+Employees may work remotely up to three days per week. Core hours are 10:00 to 16:00.
+"""
+
+
+def _doc(text: str, file_type: str = "md", pages: list[Page] | None = None) -> LoadedDocument:
+    return LoadedDocument(
+        source="handbook.md",
+        doc_id="doc123",
+        file_type=file_type,
+        pages=pages or [Page(number=1, text=text)],
+    )
+
+
+def test_sections_do_not_bleed():
+    chunks = chunk_document(_doc(HANDBOOK), ingested_at="2026-10-10T00:00:00Z")
+    refund = [chunk for chunk in chunks if "Refund Policy" in str(chunk.metadata["section_path"])]
+    remote = [chunk for chunk in chunks if "Remote Work" in str(chunk.metadata["section_path"])]
+    assert refund and remote
+    assert "30 days" in refund[0].body
+    assert "three days" not in refund[0].body
+    assert "10:00" not in refund[0].text
+    assert remote[0].metadata["section_title"] == "Remote Work"
+    assert remote[0].metadata["section_level"] == 2
+    assert refund[0].metadata["page_start"] == 1
+    assert refund[0].metadata["ingested_at"] == "2026-10-10T00:00:00Z"
+    assert refund[0].metadata["source"] == "handbook.md"
+    assert refund[0].metadata["content_hash"]
+
+
+def test_long_section_overlaps_inside_the_same_heading():
+    body = " ".join([f"Sentence number {index} stays in this section." for index in range(80)])
+    text = f"# Policy\n\n{body}\n\n# Other\n\nThis other section mentions zebras only.\n"
+    chunks = chunk_document(_doc(text), chunk_size=240, chunk_overlap=40)
+    policy = [chunk for chunk in chunks if chunk.metadata["section_title"] == "Policy"]
+    assert len(policy) > 1
+    assert all(chunk.metadata["section_chunk_count"] == len(policy) for chunk in policy)
+    assert all("zebras" not in chunk.body for chunk in policy)
+    assert policy[0].metadata["chunk_in_section"] == 0
+    assert policy[1].metadata["chunk_in_section"] == 1
+
+
+def test_page_numbers_follow_pdf_pages():
+    document = LoadedDocument(
+        source="policy.pdf",
+        doc_id="pdf1",
+        file_type="pdf",
+        pages=[
+            Page(number=1, text="The office is on Pine Street."),
+            Page(number=2, text="# Refund Policy\nRefunds within 30 days."),
+        ],
+    )
+    chunks = chunk_document(document)
+    refund = next(chunk for chunk in chunks if chunk.metadata["section_title"] == "Refund Policy")
+    assert refund.metadata["page_start"] == 2
+    assert refund.metadata["page_end"] == 2
+    intro = next(chunk for chunk in chunks if "Pine Street" in chunk.body)
+    assert intro.metadata["page_start"] == 1
+
+
+def test_numbered_and_underline_headings():
+    text = (
+        "Overview\n========\n\nThis handbook covers refunds.\n\n"
+        "1.2 Refunds\n\nRefunds within 30 days.\n"
+    )
+    chunks = chunk_document(_doc(text))
+    titles = {chunk.metadata["section_title"] for chunk in chunks}
+    assert "Overview" in titles
+    assert any(str(title).startswith("1.2") for title in titles)

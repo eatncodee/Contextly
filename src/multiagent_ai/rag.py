@@ -1,0 +1,80 @@
+"""Facade over ingestion and generation."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from multiagent_ai.config import Settings
+from multiagent_ai.evaluation.evaluator import HeuristicEvaluator
+from multiagent_ai.generation.generator import build_generator
+from multiagent_ai.generation.pipeline import answer_question
+from multiagent_ai.generation.reranker import HybridReranker
+from multiagent_ai.indexing.embeddings import build_embedder
+from multiagent_ai.indexing.filters import MetadataFilter
+from multiagent_ai.indexing.store import VectorStore
+from multiagent_ai.ingestion.pipeline import ingest_path
+from multiagent_ai.models import EvalReport, EvalSample, GenerationResult, IngestReport
+
+
+class ProductionRAG:
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or Settings.from_env()
+        self.embedder = build_embedder(self.settings)
+        self.store = VectorStore(self.settings, self.embedder)
+        self.reranker = HybridReranker(
+            semantic_weight=self.settings.rerank_semantic_weight,
+            bm25_weight=self.settings.rerank_bm25_weight,
+            section_weight=self.settings.rerank_section_weight,
+            mmr_lambda=self.settings.mmr_lambda,
+        )
+        self.generator = build_generator(self.settings)
+        self.evaluator = HeuristicEvaluator(self.embedder)
+
+    def ingest(self, path: Path) -> IngestReport:
+        return ingest_path(
+            path,
+            store=self.store,
+            embedder=self.embedder,
+            chunk_size=self.settings.chunk_size,
+            chunk_overlap=self.settings.chunk_overlap,
+        )
+
+    def query(
+        self,
+        question: str,
+        filters: MetadataFilter | None = None,
+        top_k: int | None = None,
+    ) -> GenerationResult:
+        return answer_question(
+            question,
+            store=self.store,
+            reranker=self.reranker,
+            generator=self.generator,
+            filters=filters,
+            top_k=top_k or self.settings.top_k,
+            candidate_k=self.settings.candidate_k,
+        )
+
+    def evaluate_result(
+        self,
+        result: GenerationResult,
+        ground_truth: str | None = None,
+        relevant_section: str | None = None,
+        relevant_chunk_ids: list[str] | None = None,
+    ) -> EvalReport:
+        sample = EvalSample(
+            question=result.question,
+            answer=result.answer,
+            contexts=[chunk.text for chunk in result.chunks],
+            ground_truth=ground_truth,
+            relevant_chunk_ids=relevant_chunk_ids or [],
+            retrieved_chunk_ids=[chunk.id for chunk in result.chunks],
+            relevant_section=relevant_section,
+            retrieved_sections=[
+                str(chunk.metadata.get("section_path", "")) for chunk in result.chunks
+            ],
+        )
+        return self.evaluator.evaluate(sample)
+
+    def evaluate(self, sample: EvalSample) -> EvalReport:
+        return self.evaluator.evaluate(sample)

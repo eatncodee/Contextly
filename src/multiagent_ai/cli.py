@@ -1,0 +1,140 @@
+"""Command line for ingest, query, eval, stats, and serve."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from multiagent_ai.indexing.filters import MetadataFilter, parse_filter_expression
+from multiagent_ai.rag import ProductionRAG
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="multiagent-ai")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    ingest = sub.add_parser("ingest", help="Chunk a file or directory and write the ANN index")
+    ingest.add_argument("path", type=Path)
+
+    query = sub.add_parser("query", help="Filter, search, rerank, and answer")
+    query.add_argument("question")
+    query.add_argument("--filter", default="", help="source:file.md section:Refund file_type:md")
+    query.add_argument("--source")
+    query.add_argument("--section")
+    query.add_argument("--file-type")
+    query.add_argument("--top-k", type=int)
+
+    evaluate = sub.add_parser("eval", help="Run questions from a JSON dataset and score them")
+    evaluate.add_argument("dataset", type=Path)
+
+    sub.add_parser("stats", help="Show index size and ANN settings")
+
+    serve = sub.add_parser("serve", help="Run the HTTP API")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+
+    args = parser.parse_args(argv)
+    rag = ProductionRAG()
+
+    if args.command == "ingest":
+        report = rag.ingest(args.path)
+        print(
+            json.dumps(
+                {
+                    "sources": report.sources,
+                    "chunks_written": report.chunks_written,
+                    "embedding_provider": report.embedding_provider,
+                },
+                indent=2,
+            )
+        )
+        return
+
+    if args.command == "query":
+        filters = parse_filter_expression(args.filter) if args.filter else MetadataFilter()
+        if args.source or args.section or args.file_type:
+            filters = MetadataFilter(
+                source=args.source or filters.source,
+                file_type=args.file_type or filters.file_type,
+                section=args.section or filters.section,
+                section_level_max=filters.section_level_max,
+                page_min=filters.page_min,
+                page_max=filters.page_max,
+            )
+        result = rag.query(args.question, filters=filters, top_k=args.top_k)
+        print(
+            json.dumps(
+                {
+                    "answer": result.answer,
+                    "generator": result.generator,
+                    "filters": result.filters,
+                    "chunks": [
+                        {
+                            "id": chunk.id,
+                            "score": chunk.score,
+                            "rerank_score": chunk.rerank_score,
+                            "metadata": chunk.metadata,
+                            "text": chunk.text,
+                        }
+                        for chunk in result.chunks
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return
+
+    if args.command == "eval":
+        rows = json.loads(args.dataset.read_text(encoding="utf-8"))
+        reports = []
+        for row in rows:
+            filters = MetadataFilter(
+                source=row.get("source"),
+                section=row.get("section_filter"),
+                file_type=row.get("file_type"),
+            )
+            result = rag.query(row["question"], filters=filters)
+            report = rag.evaluate_result(
+                result,
+                ground_truth=row.get("ground_truth"),
+                relevant_section=row.get("relevant_section"),
+            )
+            reports.append(
+                {
+                    "question": row["question"],
+                    "answer": result.answer,
+                    "faithfulness": report.faithfulness,
+                    "answer_relevance": report.answer_relevance,
+                    "context_precision": report.context_precision,
+                    "context_recall": report.context_recall,
+                    "retrieval_hit_rate": report.retrieval_hit_rate,
+                    "composite": report.composite,
+                }
+            )
+        print(json.dumps(reports, indent=2))
+        return
+
+    if args.command == "stats":
+        print(
+            json.dumps(
+                {
+                    "count": rag.store.count(),
+                    "embedding_provider": rag.embedder.name,
+                    "index": rag.store.index_metadata(),
+                },
+                indent=2,
+            )
+        )
+        return
+
+    if args.command == "serve":
+        import uvicorn
+
+        from multiagent_ai.api import create_app
+
+        uvicorn.run(create_app(rag.settings), host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()

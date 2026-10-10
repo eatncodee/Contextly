@@ -1,0 +1,59 @@
+# Agent instructions
+
+This repository is a production RAG system with two phases: ingestion and
+generation. Read `docs/BLUEPRINT.md` before changing retrieval behavior. That
+file is the design record. Update it in the same change as any design or
+behavior change.
+
+`SKILLS.md` describes the three workflows an agent should follow: ingest,
+generate, and evaluate. Use those steps instead of inventing a second chunking
+or scoring path.
+
+## Invariants
+
+- Chunks do not cross section boundaries. A heading path is stored on every
+  chunk as `section_path` and `section_title`.
+- Every chunk carries the metadata fields listed in `docs/BLUEPRINT.md`.
+  Chroma values stay scalars (string, int, float, bool).
+- Metadata filters are applied in the vector store `where` clause before the
+  ANN probe.
+- The collection is an HNSW index (`hnsw:space=cosine`, plus `ann_*` copies of
+  the parameters). Do not mix embedding providers or dimensions in one
+  collection. `VectorStore` raises `IndexMismatch` when they differ.
+- Re-ingesting a source deletes that source's chunks first.
+- The default reranker is the hybrid of semantic similarity, BM25, and section
+  title overlap, followed by a diversity pass. Do not skip it in the query path.
+- Answers cite retrieved chunks or say the information is not in the index.
+  The extractive generator is the offline path. Gemini is used when
+  `GEMINI_API_KEY` (or the voice assistant's `key`) is set.
+- The heuristic evaluator must keep working with no API key.
+
+## Layout
+
+- `src/multiagent_ai/ingestion/` phase 1 loading and section-aware chunking
+- `src/multiagent_ai/indexing/` embeddings, filters, Chroma HNSW store
+- `src/multiagent_ai/generation/` rerank, grounded generation, query pipeline
+- `src/multiagent_ai/evaluation/` heuristic evaluator and optional LLM judge
+- `src/multiagent_ai/rag.py` the `ProductionRAG` facade used by the CLI and API
+
+## Commands
+
+```bash
+uv run multiagent-ai ingest examples/corpus
+uv run multiagent-ai query "How long do customers have to request a refund?"
+uv run multiagent-ai query "remote days" --section "Remote Work"
+uv run multiagent-ai eval examples/eval_set.json
+uv run multiagent-ai stats
+uv run pytest
+```
+
+Set `EMBEDDING_PROVIDER=local-hash` when a Gemini key is present but the run
+must stay offline. Tests build `Settings` directly and always use the local
+embedder.
+
+## What not to port from the voice assistant
+
+The voice project (`Real-Time-Full-Duplex-Voice-RAG-Assistant`) contributed the
+original Chroma client, Gemini embedding call, file loaders, and grounded
+prompt. Leave STT, TTS, VAD, and the WebSocket duplex loop in that project.
+Do not restore fixed-size chunking or a search function that drops metadata.
