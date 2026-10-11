@@ -1,0 +1,12 @@
+[
+  {
+    "question": "How long do customers have to request a refund?",
+    "ground_truth": "Customers may request a refund within 30 days of purchase.",
+    "relevant_section": "Refund Policy"
+  },
+  {
+    "question": "How many days a week can employees work remotely?",
+    "ground_truth": "Employees may work remotely up to three days per week.",
+    "relevant_section": "Remote Work"
+  }
+]

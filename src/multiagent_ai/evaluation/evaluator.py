@@ -1,0 +1,160 @@
+"""Score a RAG answer without requiring a judge model.
+
+Faithfulness checks that answer sentences are supported by the retrieved
+context. Answer relevance compares the question and the answer in the same
+embedding space used at retrieval time. Context precision asks whether the
+retrieved chunks are about the question. Context recall asks whether the
+ground-truth answer is covered by those chunks.
+"""
+
+from __future__ import annotations
+
+import json
+
+from multiagent_ai.indexing.embeddings import Embedder
+from multiagent_ai.models import EvalReport, EvalSample
+from multiagent_ai.textutil import cosine, sentences, token_overlap
+
+
+class HeuristicEvaluator:
+    def __init__(
+        self,
+        embedder: Embedder,
+        support_cosine: float = 0.45,
+        support_overlap: float = 0.34,
+        precision_cosine: float = 0.35,
+    ) -> None:
+        self.embedder = embedder
+        self.support_cosine = support_cosine
+        self.support_overlap = support_overlap
+        self.precision_cosine = precision_cosine
+
+    def evaluate(self, sample: EvalSample) -> EvalReport:
+        notes: list[str] = []
+        faithfulness = self._faithfulness(sample.answer, sample.contexts)
+        answer_relevance = self._similarity(sample.question, sample.answer)
+        context_precision = self._context_precision(sample.question, sample.contexts)
+        context_recall = None
+        if sample.ground_truth:
+            context_recall = self._coverage(sample.ground_truth, sample.contexts)
+        hit_rate = _hit_rate(sample)
+        parts = [faithfulness, answer_relevance, context_precision]
+        if context_recall is not None:
+            parts.append(context_recall)
+        if hit_rate is not None:
+            parts.append(hit_rate)
+        else:
+            notes.append("No retrieval expectation was provided.")
+        if context_recall is None:
+            notes.append("No ground truth was provided.")
+        composite = sum(parts) / len(parts) if parts else 0.0
+        return EvalReport(
+            faithfulness=faithfulness,
+            answer_relevance=answer_relevance,
+            context_precision=context_precision,
+            context_recall=context_recall,
+            retrieval_hit_rate=hit_rate,
+            composite=composite,
+            notes=notes,
+        )
+
+    def _faithfulness(self, answer: str, contexts: list[str]) -> float:
+        claims = [sentence for sentence in sentences(answer) if sentence]
+        if not claims:
+            return 0.0
+        if not contexts:
+            return 0.0
+        supported = sum(1 for claim in claims if self._is_supported(claim, contexts))
+        return supported / len(claims)
+
+    def _coverage(self, reference: str, contexts: list[str]) -> float:
+        claims = [sentence for sentence in sentences(reference) if sentence]
+        if not claims:
+            return 0.0
+        if not contexts:
+            return 0.0
+        supported = sum(1 for claim in claims if self._is_supported(claim, contexts))
+        return supported / len(claims)
+
+    def _is_supported(self, claim: str, contexts: list[str]) -> bool:
+        claim_vector = self.embedder.embed_query(claim)
+        for context in contexts:
+            if token_overlap(claim, context) >= self.support_overlap:
+                return True
+            if cosine(claim_vector, self.embedder.embed_query(context)) >= self.support_cosine:
+                return True
+        return False
+
+    def _similarity(self, left: str, right: str) -> float:
+        score = cosine(self.embedder.embed_query(left), self.embedder.embed_query(right))
+        return max(0.0, min(1.0, score))
+
+    def _context_precision(self, question: str, contexts: list[str]) -> float:
+        if not contexts:
+            return 0.0
+        query_vector = self.embedder.embed_query(question)
+        relevant = 0
+        for context in contexts:
+            similarity = cosine(query_vector, self.embedder.embed_query(context))
+            if similarity >= self.precision_cosine or token_overlap(question, context) >= 0.15:
+                relevant += 1
+        return relevant / len(contexts)
+
+
+class LLMJudgeEvaluator:
+    """Ask the chat model for the same rubric. The model must return JSON."""
+
+    def __init__(self, complete) -> None:
+        self._complete = complete
+
+    def evaluate(self, sample: EvalSample) -> EvalReport:
+        prompt = (
+            "Score this RAG result. Return JSON with keys faithfulness, "
+            "answer_relevance, context_precision, context_recall. Each value "
+            "is a number from 0 to 1. Use null for context_recall when no "
+            "ground truth is given.\n\n"
+            f"Question: {sample.question}\n"
+            f"Answer: {sample.answer}\n"
+            f"Contexts: {sample.contexts}\n"
+            f"Ground truth: {sample.ground_truth}\n"
+        )
+        raw = self._complete(prompt)
+        payload = json.loads(_extract_json(raw))
+        faithfulness = float(payload["faithfulness"])
+        answer_relevance = float(payload["answer_relevance"])
+        context_precision = float(payload["context_precision"])
+        recall_raw = payload.get("context_recall")
+        context_recall = None if recall_raw is None else float(recall_raw)
+        parts = [faithfulness, answer_relevance, context_precision]
+        if context_recall is not None:
+            parts.append(context_recall)
+        return EvalReport(
+            faithfulness=faithfulness,
+            answer_relevance=answer_relevance,
+            context_precision=context_precision,
+            context_recall=context_recall,
+            retrieval_hit_rate=_hit_rate(sample),
+            composite=sum(parts) / len(parts),
+            notes=["Scores came from the LLM judge."],
+        )
+
+
+def _hit_rate(sample: EvalSample) -> float | None:
+    if sample.relevant_chunk_ids:
+        found = set(sample.retrieved_chunk_ids) & set(sample.relevant_chunk_ids)
+        return 1.0 if found else 0.0
+    if sample.relevant_section:
+        needle = sample.relevant_section.lower()
+        for section in sample.retrieved_sections:
+            if needle in section.lower():
+                return 1.0
+        return 0.0
+    return None
+
+
+def _extract_json(raw: str) -> str:
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start == -1 or end == -1 or end < start:
+        raise ValueError("LLM judge did not return JSON")
+    return raw[start : end + 1]

@@ -1,0 +1,110 @@
+"""Load PDF, DOCX, TXT, and Markdown into pages of plain text."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+from docx import Document
+from pypdf import PdfReader
+
+from multiagent_ai.models import LoadedDocument, Page
+from multiagent_ai.textutil import sha256_text
+
+SUPPORTED = {".pdf", ".docx", ".txt", ".md", ".markdown"}
+
+
+class UnsupportedFileType(ValueError):
+    pass
+
+
+def file_type_for(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix == ".markdown":
+        return "md"
+    if suffix not in SUPPORTED:
+        raise UnsupportedFileType(
+            f"Unsupported file type '{suffix}'. Supported: PDF, DOCX, TXT, MD."
+        )
+    return suffix.lstrip(".")
+
+
+def load_bytes(filename: str, content: bytes) -> LoadedDocument:
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".pdf":
+        pages = _pdf_pages(content)
+        kind = "pdf"
+    elif suffix == ".docx":
+        pages = [Page(number=1, text=_docx_text(content))]
+        kind = "docx"
+    elif suffix in {".txt", ".md", ".markdown"}:
+        pages = [Page(number=1, text=_txt_text(content))]
+        kind = "md" if suffix in {".md", ".markdown"} else "txt"
+    else:
+        raise UnsupportedFileType(
+            f"Unsupported file type '{suffix}'. Supported: PDF, DOCX, TXT, MD."
+        )
+    source = Path(filename).name
+    return LoadedDocument(
+        source=source,
+        doc_id=sha256_text(source)[:16],
+        file_type=kind,
+        pages=pages,
+    )
+
+
+def load_document(path: Path, source: str | None = None) -> LoadedDocument:
+    document = load_bytes(path.name, path.read_bytes())
+    source_name = source or path.name
+    return LoadedDocument(
+        source=source_name,
+        doc_id=sha256_text(source_name)[:16],
+        file_type=document.file_type,
+        pages=document.pages,
+    )
+
+
+def load_path(path: Path) -> list[tuple[Path, str]]:
+    """Return files under `path` with a stable source name."""
+    path = path.expanduser().resolve()
+    if path.is_file():
+        file_type_for(path)
+        return [(path, path.name)]
+    if not path.is_dir():
+        raise FileNotFoundError(path)
+    found: list[tuple[Path, str]] = []
+    for file_path in sorted(path.rglob("*")):
+        if not file_path.is_file():
+            continue
+        if file_path.suffix.lower() not in SUPPORTED:
+            continue
+        source = file_path.relative_to(path).as_posix()
+        found.append((file_path, source))
+    return found
+
+
+def _pdf_pages(content: bytes) -> list[Page]:
+    try:
+        reader = PdfReader(io.BytesIO(content))
+    except Exception as exc:
+        raise ValueError(f"Error processing PDF: {exc}") from exc
+    pages: list[Page] = []
+    for index, page in enumerate(reader.pages, start=1):
+        text = page.extract_text() or ""
+        pages.append(Page(number=index, text=text.strip()))
+    return pages or [Page(number=1, text="")]
+
+
+def _docx_text(content: bytes) -> str:
+    try:
+        document = Document(io.BytesIO(content))
+    except Exception as exc:
+        raise ValueError(f"Error processing DOCX: {exc}") from exc
+    return "\n".join(paragraph.text for paragraph in document.paragraphs).strip()
+
+
+def _txt_text(content: bytes) -> str:
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Error processing text file: {exc}") from exc

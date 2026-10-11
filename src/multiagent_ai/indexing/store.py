@@ -1,0 +1,139 @@
+"""Chroma collection backed by an HNSW approximate nearest-neighbor index."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import chromadb
+
+from multiagent_ai.config import Settings
+from multiagent_ai.indexing.embeddings import Embedder
+from multiagent_ai.indexing.filters import MetadataFilter
+from multiagent_ai.models import Chunk, RetrievedChunk
+
+
+class IndexMismatch(RuntimeError):
+    pass
+
+
+class VectorStore:
+    def __init__(self, settings: Settings, embedder: Embedder) -> None:
+        self.settings = settings
+        self.embedder = embedder
+        path = Path(settings.chroma_path)
+        path.mkdir(parents=True, exist_ok=True)
+        self.client = chromadb.PersistentClient(path=str(path))
+        self.collection = self._open_collection()
+
+    def _index_metadata(self) -> dict[str, str | int]:
+        # `hnsw:*` keys configure Chroma's ANN index. Chroma may consume them
+        # and omit them from the metadata read-back, so `ann_*` copies stay
+        # visible for operators and tests.
+        return {
+            "hnsw:space": self.settings.hnsw_space,
+            "hnsw:M": self.settings.hnsw_m,
+            "hnsw:construction_ef": self.settings.hnsw_construction_ef,
+            "hnsw:search_ef": self.settings.hnsw_search_ef,
+            "ann_space": self.settings.hnsw_space,
+            "ann_m": self.settings.hnsw_m,
+            "ann_construction_ef": self.settings.hnsw_construction_ef,
+            "ann_search_ef": self.settings.hnsw_search_ef,
+            "embedding_provider": self.embedder.name,
+            "embedding_dim": self.embedder.dim,
+        }
+
+    def _collection_names(self) -> list[str]:
+        names: list[str] = []
+        for item in self.client.list_collections():
+            names.append(item if isinstance(item, str) else item.name)
+        return names
+
+    def _open_collection(self):
+        name = self.settings.collection_name
+        existing = self._collection_names()
+        metadata = self._index_metadata()
+        if name not in existing:
+            return self.client.create_collection(name=name, metadata=metadata)
+        collection = self.client.get_collection(name=name)
+        stored = collection.metadata or {}
+        provider = stored.get("embedding_provider")
+        width = stored.get("embedding_dim")
+        if provider and provider != self.embedder.name:
+            raise IndexMismatch(
+                f"Collection '{name}' was built with embedder '{provider}', "
+                f"not '{self.embedder.name}'. Use a new collection or re-ingest."
+            )
+        if width and int(width) != self.embedder.dim:
+            raise IndexMismatch(
+                f"Collection '{name}' has embedding dim {width}, "
+                f"not {self.embedder.dim}."
+            )
+        return collection
+
+    def index_metadata(self) -> dict:
+        return dict(self.collection.metadata or {})
+
+    def count(self) -> int:
+        return int(self.collection.count())
+
+    def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
+        if len(chunks) != len(embeddings):
+            raise ValueError("chunks and embeddings must be the same length")
+        if not chunks:
+            return
+        self.collection.upsert(
+            ids=[chunk.id for chunk in chunks],
+            documents=[chunk.text for chunk in chunks],
+            metadatas=[chunk.metadata for chunk in chunks],
+            embeddings=embeddings,
+        )
+
+    def delete_source(self, source: str) -> None:
+        existing = self.collection.get(where={"source": source})
+        ids = existing.get("ids") or []
+        if ids:
+            self.collection.delete(ids=ids)
+
+    def reset(self) -> None:
+        name = self.settings.collection_name
+        self.client.delete_collection(name=name)
+        self.collection = self.client.create_collection(
+            name=name,
+            metadata=self._index_metadata(),
+        )
+
+    def search(
+        self,
+        query: str,
+        filters: MetadataFilter | None = None,
+        candidate_k: int | None = None,
+    ) -> list[RetrievedChunk]:
+        total = self.count()
+        if total == 0:
+            return []
+        limit = min(candidate_k or self.settings.candidate_k, total)
+        where = filters.to_where() if filters else None
+        result = self.collection.query(
+            query_embeddings=[self.embedder.embed_query(query)],
+            n_results=limit,
+            where=where,
+            include=["documents", "metadatas", "distances"],
+        )
+        ids = (result.get("ids") or [[]])[0]
+        documents = (result.get("documents") or [[]])[0]
+        metadatas = (result.get("metadatas") or [[]])[0]
+        distances = (result.get("distances") or [[]])[0]
+        hits: list[RetrievedChunk] = []
+        for index, chunk_id in enumerate(ids):
+            distance = float(distances[index]) if index < len(distances) else 1.0
+            similarity = 1.0 - distance if self.settings.hnsw_space == "cosine" else -distance
+            metadata = dict(metadatas[index] or {})
+            hits.append(
+                RetrievedChunk(
+                    id=chunk_id,
+                    text=documents[index] or "",
+                    metadata=metadata,
+                    score=similarity,
+                )
+            )
+        return hits

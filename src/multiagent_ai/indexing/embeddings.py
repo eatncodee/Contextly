@@ -1,0 +1,113 @@
+"""Embedding providers.
+
+Gemini is the production embedder. The hashing embedder is deterministic and
+offline, used when no API key is configured and in tests. Both L2-normalize
+so cosine distance in the ANN index is meaningful.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from typing import Protocol
+
+from multiagent_ai.config import Settings
+from multiagent_ai.textutil import tokenize
+
+
+class Embedder(Protocol):
+    name: str
+    dim: int
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        ...
+
+    def embed_query(self, text: str) -> list[float]:
+        ...
+
+
+class HashEmbedder:
+    """Signed feature hashing of word unigrams and bigrams."""
+
+    name = "local-hash"
+    dim = 384
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed(text)
+
+    def _embed(self, text: str) -> list[float]:
+        vector = [0.0] * self.dim
+        tokens = tokenize(text)
+        if not tokens:
+            return vector
+        features = list(tokens)
+        features.extend(f"{left}_{right}" for left, right in zip(tokens, tokens[1:]))
+        for feature in features:
+            digest = hashlib.sha256(feature.encode("utf-8")).digest()
+            index = int.from_bytes(digest[:4], "little") % self.dim
+            sign = 1.0 if digest[4] % 2 == 0 else -1.0
+            vector[index] += sign
+        return _normalize(vector)
+
+
+class GeminiEmbedder:
+    """Batched `gemini-embedding-001` vectors at a fixed width."""
+
+    name = "gemini"
+
+    def __init__(self, settings: Settings) -> None:
+        if not settings.gemini_api_key:
+            raise ValueError("GEMINI_API_KEY is required for the gemini embedder")
+        from google import genai
+        from google.genai import types
+
+        self.dim = settings.embedding_dim_gemini
+        self._model = settings.embedding_model
+        self._types = types
+        self._client = genai.Client(api_key=settings.gemini_api_key)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        batch_size = 64
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start : start + batch_size]
+            vectors.extend(self._embed_batch(batch))
+        return vectors
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed_batch([text])[0]
+
+    def _embed_batch(self, texts: list[str]) -> list[list[float]]:
+        result = self._client.models.embed_content(
+            model=self._model,
+            contents=texts,
+            config=self._types.EmbedContentConfig(output_dimensionality=self.dim),
+        )
+        vectors = [_normalize(list(item.values)) for item in result.embeddings]
+        for vector in vectors:
+            if len(vector) != self.dim:
+                raise ValueError(
+                    f"Gemini returned dimension {len(vector)}, expected {self.dim}"
+                )
+        return vectors
+
+
+def build_embedder(settings: Settings) -> Embedder:
+    provider = settings.resolved_embedding_provider()
+    if provider == "local-hash":
+        return HashEmbedder()
+    if provider == "gemini":
+        return GeminiEmbedder(settings)
+    raise ValueError(
+        f"Unknown embedding provider '{provider}'. Use auto, gemini, or local-hash."
+    )
+
+
+def _normalize(vector: list[float]) -> list[float]:
+    norm = math.sqrt(sum(value * value for value in vector))
+    if norm == 0.0:
+        return vector
+    return [value / norm for value in vector]

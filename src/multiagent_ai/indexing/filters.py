@@ -1,0 +1,104 @@
+"""Metadata filters translated into a Chroma `where` clause.
+
+Filters run before the ANN probe so the index only searches eligible rows.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class MetadataFilter:
+    source: str | list[str] | None = None
+    file_type: str | None = None
+    section: str | None = None
+    section_level_max: int | None = None
+    page_min: int | None = None
+    page_max: int | None = None
+
+    def is_empty(self) -> bool:
+        return self.to_where() is None
+
+    def to_where(self) -> dict | None:
+        clauses: list[dict] = []
+        if isinstance(self.source, list):
+            if self.source:
+                clauses.append({"source": {"$in": list(self.source)}})
+        elif self.source:
+            clauses.append({"source": self.source})
+        if self.file_type:
+            clauses.append({"file_type": self.file_type})
+        if self.section:
+            # Chroma's metadata `$contains` tests membership in a list, not a
+            # substring. `section_titles` stores each heading in the path.
+            clauses.append({"section_titles": {"$contains": self.section}})
+        if self.section_level_max is not None:
+            clauses.append({"section_level": {"$lte": self.section_level_max}})
+        if self.page_min is not None:
+            clauses.append({"page_start": {"$gte": self.page_min}})
+        if self.page_max is not None:
+            clauses.append({"page_end": {"$lte": self.page_max}})
+        if not clauses:
+            return None
+        if len(clauses) == 1:
+            return clauses[0]
+        return {"$and": clauses}
+
+    def as_dict(self) -> dict[str, str | int | float | bool]:
+        raw: dict[str, str | int | float | bool] = {}
+        if isinstance(self.source, list):
+            raw["source"] = ",".join(self.source)
+        elif self.source:
+            raw["source"] = self.source
+        if self.file_type:
+            raw["file_type"] = self.file_type
+        if self.section:
+            raw["section"] = self.section
+        if self.section_level_max is not None:
+            raw["section_level_max"] = self.section_level_max
+        if self.page_min is not None:
+            raw["page_min"] = self.page_min
+        if self.page_max is not None:
+            raw["page_max"] = self.page_max
+        return raw
+
+
+def parse_filter_expression(expression: str) -> MetadataFilter:
+    """Parse `source:handbook.md section:Refund file_type:md`.
+
+    Values are a single token. Use the `MetadataFilter` fields directly when
+    a section name contains spaces.
+    """
+    source: str | None = None
+    file_type: str | None = None
+    section: str | None = None
+    section_level_max: int | None = None
+    page_min: int | None = None
+    page_max: int | None = None
+    for token in expression.split():
+        if ":" not in token:
+            continue
+        key, value = token.split(":", 1)
+        key = key.strip().lower()
+        value = value.strip()
+        if key == "source":
+            source = value
+        elif key in {"file_type", "type"}:
+            file_type = value
+        elif key == "section":
+            section = value
+        elif key == "section_level_max":
+            section_level_max = int(value)
+        elif key == "page_min":
+            page_min = int(value)
+        elif key == "page_max":
+            page_max = int(value)
+    return MetadataFilter(
+        source=source,
+        file_type=file_type,
+        section=section,
+        section_level_max=section_level_max,
+        page_min=page_min,
+        page_max=page_max,
+    )
