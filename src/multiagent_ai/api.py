@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from multiagent_ai.config import Settings
 from multiagent_ai.indexing.filters import MetadataFilter
@@ -35,27 +35,8 @@ class EvalRequest(BaseModel):
     top_k: int | None = None
 
 
-class FilterBody(BaseModel):
-    source: str | None = None
-    file_type: str | None = None
-    section: str | None = None
-    section_level_max: int | None = Field(default=None)
-    page_min: int | None = None
-    page_max: int | None = None
-
-    def to_filter(self) -> MetadataFilter:
-        return MetadataFilter(
-            source=self.source,
-            file_type=self.file_type,
-            section=self.section,
-            section_level_max=self.section_level_max,
-            page_min=self.page_min,
-            page_max=self.page_max,
-        )
-
-
-def create_app(settings: Settings | None = None) -> FastAPI:
-    rag = ProductionRAG(settings)
+def create_app(settings: Settings | None = None, rag: ProductionRAG | None = None) -> FastAPI:
+    rag = rag or ProductionRAG(settings)
     app = FastAPI(title="Production RAG", version="0.1.0")
     app.state.rag = rag
 

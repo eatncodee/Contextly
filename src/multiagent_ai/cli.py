@@ -19,7 +19,7 @@ def main(argv: list[str] | None = None) -> None:
 
     query = sub.add_parser("query", help="Filter, search, rerank, and answer")
     query.add_argument("question")
-    query.add_argument("--filter", default="", help="source:file.md section:Refund file_type:md")
+    query.add_argument("--filter", default="", help="source:file.md file_type:md")
     query.add_argument("--source")
     query.add_argument("--section")
     query.add_argument("--file-type")
@@ -38,6 +38,8 @@ def main(argv: list[str] | None = None) -> None:
     rag = ProductionRAG()
 
     if args.command == "ingest":
+        if not args.path.exists():
+            parser.error(f"path not found: {args.path}")
         report = rag.ingest(args.path)
         print(
             json.dumps(
@@ -133,7 +135,7 @@ def main(argv: list[str] | None = None) -> None:
 
         from multiagent_ai.api import create_app
 
-        uvicorn.run(create_app(rag.settings), host=args.host, port=args.port)
+        uvicorn.run(create_app(rag=rag), host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

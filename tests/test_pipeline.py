@@ -66,7 +66,7 @@ def test_ingest_search_filter_and_eval(tmp_path: Path):
 
     filtered = rag.query(
         "How long do customers have to request a refund?",
-        filters=MetadataFilter(section="Remote Work"),
+        filters=MetadataFilter(section="remote work"),
     )
     assert filtered.chunks
     assert all("Refund Policy" not in str(chunk.metadata["section_path"]) for chunk in filtered.chunks)

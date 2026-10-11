@@ -32,7 +32,7 @@ class MetadataFilter:
         if self.section:
             # Chroma's metadata `$contains` tests membership in a list, not a
             # substring. `section_titles` stores each heading in the path.
-            clauses.append({"section_titles": {"$contains": self.section}})
+            clauses.append({"section_titles": {"$contains": self.section.lower()}})
         if self.section_level_max is not None:
             clauses.append({"section_level": {"$lte": self.section_level_max}})
         if self.page_min is not None:
