@@ -76,4 +76,13 @@ def test_numbered_and_underline_headings():
     chunks = chunk_document(_doc(text))
     titles = {chunk.metadata["section_title"] for chunk in chunks}
     assert "Overview" in titles
-    assert any(str(title).startswith("1.2") for title in titles)
+    refunds = next(chunk for chunk in chunks if str(chunk.metadata["section_title"]).startswith("1.2"))
+    assert refunds.metadata["section_titles"] == ["overview", "1.2 refunds"]
+
+
+def test_numbered_steps_stay_in_the_body():
+    text = "1. Open the settings panel\nThen click save.\n"
+    chunks = chunk_document(_doc(text))
+    assert len(chunks) == 1
+    assert "Open the settings panel" in chunks[0].body
+    assert chunks[0].metadata["section_title"] == "Document"

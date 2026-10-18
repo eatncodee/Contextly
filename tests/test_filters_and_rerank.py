@@ -14,7 +14,7 @@ def test_filter_where_clause_combines_with_and():
     ).to_where()
     assert where is not None
     assert {"source": {"$in": ["handbook.md", "policy.pdf"]}} in where["$and"]
-    assert {"section_titles": {"$contains": "Refund"}} in where["$and"]
+    assert {"section_titles": {"$contains": "refund"}} in where["$and"]
     assert {"section_level": {"$lte": 2}} in where["$and"]
     assert {"page_start": {"$gte": 1}} in where["$and"]
     assert {"page_end": {"$lte": 4}} in where["$and"]

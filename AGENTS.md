@@ -1,9 +1,9 @@
 # Agent instructions
 
+Mandatory: before any work in this repo, read this file and follow every instruction in it, including anything added under Additions. Then read `docs/BLUEPRINT.md` and follow it. Update `docs/BLUEPRINT.md` in the same change when behavior changes.
+
 This repository is a production RAG system with two phases: ingestion and
-generation. Read `docs/BLUEPRINT.md` before changing retrieval behavior. That
-file is the design record. Update it in the same change as any design or
-behavior change.
+generation.
 
 `SKILLS.md` describes the three workflows an agent should follow: ingest,
 generate, and evaluate. Use those steps instead of inventing a second chunking
@@ -14,7 +14,7 @@ or scoring path.
 - Chunks do not cross section boundaries. A heading path is stored on every
   chunk as `section_path` and `section_title`.
 - Every chunk carries the metadata fields listed in `docs/BLUEPRINT.md`.
-  Chroma values stay scalars (string, int, float, bool).
+  Values are scalars, except `section_titles`, a list of lowercase headings.
 - Metadata filters are applied in the vector store `where` clause before the
   ANN probe.
 - The collection is an HNSW index (`hnsw:space=cosine`, plus `ann_*` copies of
@@ -57,3 +57,6 @@ The voice project (`Real-Time-Full-Duplex-Voice-RAG-Assistant`) contributed the
 original Chroma client, Gemini embedding call, file loaders, and grounded
 prompt. Leave STT, TTS, VAD, and the WebSocket duplex loop in that project.
 Do not restore fixed-size chunking or a search function that drops metadata.
+
+## Additions
+

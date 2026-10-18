@@ -81,12 +81,6 @@ class GeminiGenerator:
 
 
 def build_generator(settings: Settings):
-    if settings.gemini_api_key and settings.resolved_embedding_provider() == "gemini":
-        return GeminiGenerator(settings)
-    if settings.gemini_api_key and settings.embedding_provider == "gemini":
-        return GeminiGenerator(settings)
-    # A key with the local embedder still prefers Gemini for answers, because
-    # generation does not have to share the embedding space.
     if settings.gemini_api_key:
         return GeminiGenerator(settings)
     return ExtractiveGenerator()

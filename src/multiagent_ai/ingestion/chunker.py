@@ -66,7 +66,7 @@ def chunk_document(
                 "file_type": document.file_type,
                 "section_title": section.title,
                 "section_path": section.path,
-                "section_titles": [part.strip() for part in section.path.split(">") if part.strip()],
+                "section_titles": _section_keys(section.path),
                 "section_level": section.level,
                 "chunk_index": chunk_index,
                 "chunk_in_section": index_in_section,
@@ -183,7 +183,7 @@ def _heading_at(lines: list[str], index: int) -> _Heading | None:
     if markdown:
         return _Heading(level=len(markdown.group(1)), title=markdown.group(2).strip())
     numbered = _NUMBERED.match(line)
-    if numbered and _looks_like_title(numbered.group(2)):
+    if numbered and _looks_like_title(numbered.group(2)) and _followed_by_blank(lines, index):
         level = numbered.group(1).count(".") + 1
         title = f"{numbered.group(1)} {numbered.group(2).strip()}"
         return _Heading(level=level, title=title)
@@ -193,6 +193,19 @@ def _heading_at(lines: list[str], index: int) -> _Heading | None:
     if _ALL_CAPS.match(line) and len(line.split()) <= 8:
         return _Heading(level=1, title=line.strip())
     return None
+
+
+def _section_keys(path: str) -> list[str]:
+    keys: list[str] = []
+    for part in path.split(">"):
+        title = part.strip().lower()
+        if title and title not in keys:
+            keys.append(title)
+    return keys
+
+
+def _followed_by_blank(lines: list[str], index: int) -> bool:
+    return index + 1 >= len(lines) or not lines[index + 1].strip()
 
 
 def _is_underline(line: str) -> bool:

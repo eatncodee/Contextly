@@ -12,7 +12,7 @@ metadata written to the index.
 2. Load pages in `src/multiagent_ai/ingestion/loaders.py`. Do not chunk there.
 3. Detect headings and split inside `src/multiagent_ai/ingestion/chunker.py`.
    A chunk must not contain text from two sections.
-4. Put every field from the blueprint on `Chunk.metadata`. Keep values scalar.
+4. Put every field from the blueprint on `Chunk.metadata`. Scalars only, except `section_titles`.
 5. Embed `Chunk.text` (the text with the `[section path]` prefix) and upsert
    through `VectorStore`. Delete the previous rows for that `source` first.
 6. Add a fixture under `tests/` that proves the new boundary or field.

@@ -125,7 +125,7 @@ Chroma metadata values are scalars, plus one list (`section_titles`) so a sectio
 | `file_type` | `pdf`, `docx`, `txt`, or `md` |
 | `section_title` | Title of the section that owns the chunk |
 | `section_path` | Ancestor titles joined with ` > ` |
-| `section_titles` | List of those titles. Chroma metadata `$contains` is list membership, not a substring, so section filters use this field. |
+| `section_titles` | Lowercase heading names from `section_path`. Section filters match this list. |
 | `section_level` | Heading depth, `0` for an untitled document |
 | `chunk_index` | Index of the chunk inside the document |
 | `chunk_in_section` | Index of the chunk inside its section |
@@ -180,9 +180,9 @@ the neighbor search only walks eligible rows.
 Supported filters: `source` (exact or list), `file_type`, `section_titles`
 contains a heading, `section_level` at most, `page_start` at least, `page_end`
 at most. A section filter matches a full heading in the path, such as
-`Refund Policy`, rather than an arbitrary substring. Chroma's metadata
-`$contains` operator checks list membership. Substring search on a string
-metadata field returns no rows.
+`Refund Policy` or `refund policy`. `section_titles` stores those headings in
+lowercase. Chroma's metadata `$contains` operator checks list membership, so
+a partial word such as `Refund` does not match.
 
 The CLI also accepts `source:handbook.md file_type:md` and `--section "Refund Policy"`. The one-line filter expression splits on spaces, so a multi-word heading goes through `--section`.
 
@@ -216,9 +216,7 @@ The offline extractive generator quotes a sentence only when at least 34% of
 the query's content words appear in it. Stopwords do not count. The
 `[section path]` prefix is removed before that check.
 
-`CrossEncoderReranker` is the optional second-stage model hook. It is not the
-default, because a cross-encoder download should be an explicit choice. The
-hybrid reranker always runs.
+The hybrid reranker is the only reranker. There is no cross-encoder.
 
 ### Generator
 
@@ -276,8 +274,7 @@ SKILLS.md              ingest, generate, and evaluate skills
    token packing and damage filtering.
 2. The local embedder is hashed n-grams, not a silent call to a hosted model.
    Quality is lower than Gemini. The collection records which one was used.
-3. Reranking is hybrid by default. A cross-encoder interface is present for a
-   later model, and it is not required to ship or test the pipeline.
+3. Reranking is the hybrid scorer only. No cross-encoder is installed.
 4. The voice assistant's fixed 1000-character window is not reused. The new
    default is 800 characters with 120 characters of overlap inside a section.
 5. Python stays on 3.14 because that is the version pinned in this repo.
@@ -293,3 +290,4 @@ SKILLS.md              ingest, generate, and evaluate skills
 | 2026-10-10 | Chroma filter check | Metadata `$contains` is list membership, not a substring. A string `section_path` filter returned no rows. Chunks now store `section_titles` and section filters use that list. |
 | 2026-10-10 | Answer quality | The first end-to-end query quoted the remote-work sentence inside a refund answer because any shared stopword counted as overlap, and `top_k` kept every chunk in a 3-chunk index. Extractive quotes now require content-word coverage of 0.34. The reranker drops candidates below 45% of the best score. |
 | 2026-10-10 | Verification | `uv run pytest`: 13 passed. CLI ingest of `examples/corpus` wrote 3 chunks with `local-hash`. The refund query returned only the Refund Policy chunk and cited the 30-day sentence. `--section "Remote Work"` returned only that section. `eval` on both questions: faithfulness 1.0, context precision 1.0, context recall 1.0, retrieval hit rate 1.0. Answer relevance stays near 0.2 with the hashing embedder, which is expected; that metric is cosine in a hashed bag-of-words space, not a Gemini space. `stats` showed cosine HNSW with M 16, construction ef 200, search ef 100. |
+| 2026-10-11 | Correctness pass | `AGENTS.md` required agents to follow scalar-only metadata, which would drop `section_titles`. That line is corrected. Numbered steps such as `1. Open the settings panel` were treated as headings and removed from the body; a numbered line is a heading only when a blank line follows it. Section filters are matched in lowercase. The blueprint claimed a cross-encoder that does not exist; that claim is removed. `serve` was opening a second Chroma client; it now reuses the one already created. `uv run pytest`: 14 passed. `--section "refund policy"` returns the Refund Policy chunk. |
