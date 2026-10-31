@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> None:
     evaluate.add_argument("dataset", type=Path)
 
     sub.add_parser("stats", help="Show index size and ANN settings")
+    sub.add_parser("reset", help="Delete the local Chroma directory")
 
     serve = sub.add_parser("serve", help="Run the HTTP API")
     serve.add_argument("--host", default="127.0.0.1")
@@ -115,6 +116,11 @@ def main(argv: list[str] | None = None) -> None:
                 }
             )
         print(json.dumps(reports, indent=2))
+        return
+
+    if args.command == "reset":
+        path = rag.reset()
+        print(json.dumps({"removed": str(path), "exists": path.exists()}))
         return
 
     if args.command == "stats":
