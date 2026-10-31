@@ -83,6 +83,22 @@ def test_ingest_search_filter_and_eval(tmp_path: Path):
     assert again.chunks_written == report.chunks_written
 
 
+def test_reset_deletes_the_local_index(tmp_path: Path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    _write_corpus(corpus)
+    settings = _settings(tmp_path)
+    rag = ProductionRAG(settings)
+    rag.ingest(corpus)
+    assert rag.store.count() >= 1
+    removed = rag.reset()
+    assert removed == settings.chroma_path
+    assert not settings.chroma_path.exists()
+    fresh = ProductionRAG(settings)
+    assert fresh.store.count() == 0
+    assert fresh.query("refund within 30 days").chunks == []
+
+
 def test_docx_loader_and_index_mismatch(tmp_path: Path):
     path = tmp_path / "notes.docx"
     document = Document()

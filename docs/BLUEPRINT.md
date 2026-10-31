@@ -168,7 +168,13 @@ better neighbors and costs more comparisons.
 
 These parameters are stored on the collection at creation. Chroma does not
 rebuild HNSW when metadata is edited later, so changing them means creating a
-new collection and re-ingesting.
+new collection and re-ingesting. `multiagent-ai reset` deletes the Chroma
+directory. The next ingest creates a new empty HNSW collection.
+
+Chroma stays the store. Its local engine is HNSW, and the metadata `where`
+clause runs before that probe. A separate server such as Qdrant or pgvector
+is the step to take when one process and one disk directory are no longer
+enough. It is not required for this pipeline.
 
 ## Phase 2 — generation
 
@@ -290,4 +296,5 @@ SKILLS.md              ingest, generate, and evaluate skills
 | 2026-10-10 | Chroma filter check | Metadata `$contains` is list membership, not a substring. A string `section_path` filter returned no rows. Chunks now store `section_titles` and section filters use that list. |
 | 2026-10-10 | Answer quality | The first end-to-end query quoted the remote-work sentence inside a refund answer because any shared stopword counted as overlap, and `top_k` kept every chunk in a 3-chunk index. Extractive quotes now require content-word coverage of 0.34. The reranker drops candidates below 45% of the best score. |
 | 2026-10-10 | Verification | `uv run pytest`: 13 passed. CLI ingest of `examples/corpus` wrote 3 chunks with `local-hash`. The refund query returned only the Refund Policy chunk and cited the 30-day sentence. `--section "Remote Work"` returned only that section. `eval` on both questions: faithfulness 1.0, context precision 1.0, context recall 1.0, retrieval hit rate 1.0. Answer relevance stays near 0.2 with the hashing embedder, which is expected; that metric is cosine in a hashed bag-of-words space, not a Gemini space. `stats` showed cosine HNSW with M 16, construction ef 200, search ef 100. |
+| 2026-10-31 | Empty index | `multiagent-ai reset` deletes the Chroma directory instead of leaving an empty collection inside the old files. No local Chroma directory was present in this workspace before that command existed. |
 | 2026-10-11 | Correctness pass | `AGENTS.md` required agents to follow scalar-only metadata, which would drop `section_titles`. That line is corrected. Numbered steps such as `1. Open the settings panel` were treated as headings and removed from the body; a numbered line is a heading only when a blank line follows it. Section filters are matched in lowercase. The blueprint claimed a cross-encoder that does not exist; that claim is removed. `serve` was opening a second Chroma client; it now reuses the one already created. `uv run pytest`: 14 passed. `--section "refund policy"` returns the Refund Policy chunk. |

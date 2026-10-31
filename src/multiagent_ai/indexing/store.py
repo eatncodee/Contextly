@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import chromadb
@@ -95,12 +96,13 @@ class VectorStore:
             self.collection.delete(ids=ids)
 
     def reset(self) -> None:
-        name = self.settings.collection_name
-        self.client.delete_collection(name=name)
-        self.collection = self.client.create_collection(
-            name=name,
-            metadata=self._index_metadata(),
-        )
+        """Delete the on-disk Chroma directory. The next open creates an empty HNSW index."""
+        path = Path(self.settings.chroma_path).resolve()
+        self.client = None
+        self.collection = None
+        _release_chroma_clients()
+        if path.exists():
+            shutil.rmtree(path)
 
     def search(
         self,
@@ -137,3 +139,20 @@ class VectorStore:
                 )
             )
         return hits
+
+
+def _release_chroma_clients() -> None:
+    """Drop Chroma's process-wide client cache so the directory can be removed."""
+    for module_name in (
+        "chromadb.api.shared_system_client",
+        "chromadb.api.client",
+    ):
+        try:
+            module = __import__(module_name, fromlist=["SharedSystemClient"])
+        except ImportError:
+            continue
+        shared = getattr(module, "SharedSystemClient", None)
+        clear = getattr(shared, "clear_system_cache", None)
+        if clear is not None:
+            clear()
+            return

@@ -30,6 +30,12 @@ class ProductionRAG:
         self.generator = build_generator(self.settings)
         self.evaluator = HeuristicEvaluator(self.embedder)
 
+    def reset(self) -> Path:
+        """Remove the local Chroma directory. Nothing from the old index remains."""
+        path = Path(self.settings.chroma_path)
+        self.store.reset()
+        return path
+
     def ingest(self, path: Path) -> IngestReport:
         return ingest_path(
             path,
