@@ -32,11 +32,13 @@ def main(argv: list[str] | None = None) -> None:
 
     evaluate = sub.add_parser("eval", help="Run questions from a JSON dataset and score them")
     evaluate.add_argument("dataset", type=Path)
+    evaluate.add_argument("--evaluator", choices=("heuristic", "ragas"), default="heuristic")
 
     compare = sub.add_parser("compare", help="Score each chunker on a corpus and an eval set")
     compare.add_argument("path", type=Path)
     compare.add_argument("dataset", type=Path)
     compare.add_argument("--chunker", action="append", dest="chunkers")
+    compare.add_argument("--evaluator", choices=("heuristic", "ragas"), default="heuristic")
 
     sub.add_parser("stats", help="Show index size and ANN settings")
     sub.add_parser("reset", help="Delete the local Chroma directory")
@@ -58,7 +60,7 @@ def main(argv: list[str] | None = None) -> None:
         if not args.dataset.exists():
             parser.error(f"dataset not found: {args.dataset}")
         samples = json.loads(args.dataset.read_text(encoding="utf-8"))
-        rows = compare_chunkers(args.path, samples, settings, chunkers=args.chunkers)
+        rows = compare_chunkers(args.path, samples, settings, chunkers=args.chunkers, evaluator=args.evaluator)
         print(json.dumps(rows, indent=2))
         return
 
@@ -130,6 +132,8 @@ def main(argv: list[str] | None = None) -> None:
                 result,
                 ground_truth=row.get("ground_truth"),
                 relevant_section=row.get("relevant_section"),
+                relevant_chunk_ids=row.get("relevant_chunk_ids"),
+                evaluator=args.evaluator,
             )
             reports.append(
                 {

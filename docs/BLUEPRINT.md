@@ -70,7 +70,10 @@ files (pdf, docx, txt, md)
   grounded generator (Gemini, or extractive fallback)
         |
         v
-  evaluator (faithfulness, relevance, context precision/recall, hit rate)
+  query audit log + optional Langfuse trace
+        |
+        v
+  evaluator (heuristic by default, optional Ragas)
 ```
 
 Public entry point: `ProductionRAG` in `src/multiagent_ai/rag.py`.
@@ -78,6 +81,12 @@ Public entry point: `ProductionRAG` in `src/multiagent_ai/rag.py`.
 - `ingest(path)` runs phase 1.
 - `query(question, filters)` runs phase 2.
 - `evaluate(samples)` runs phase 2 and then the evaluator.
+- Each `query()` appends a JSONL audit record containing the question, filters,
+  rewrites, complete returned chunk text/metadata/scores, and generated answer.
+  The default location is `./logs/queries.jsonl`, configurable with
+  `QUERY_LOG_PATH`. When both Langfuse keys are configured and the optional
+  SDK is installed, the same input, answer, and chunks are sent as a Langfuse
+  observation. Export failures do not fail a query.
 
 A CLI (`ingest`, `query`, `eval`, `compare`, `stats`, `serve`) and a small FastAPI app
 call the same object. `compare` rebuilds a temporary index per chunker and
@@ -274,7 +283,9 @@ The production generator calls Gemini (`gemini-2.5-flash` by default) through
 the OpenAI-compatible endpoint, matching the voice assistant's chat client.
 The prompt requires the model to use only the retrieved chunks, cite
 `[source | section_path | chunk_index]`, and say when the context is not
-enough.
+enough. After generation, every non-empty Gemini answer sentence is checked;
+sentences without a citation to a returned chunk receive a citation from the
+top retrieved chunk. The extractive path already cites each quoted sentence.
 
 When no API key is configured, the extractive generator returns the
 highest-overlap sentences from the reranked chunks and attaches the same
@@ -298,6 +309,20 @@ The heuristic evaluator does not need a judge model:
 The composite score averages the metrics that were computed. An optional LLM
 judge asks Gemini for the same rubric as JSON. Parse failures raise; they do
 not silently become a high score.
+
+`RagasEvaluator` is optional and selected with `--evaluator ragas` for `eval`
+and `compare`, or with the HTTP `/evaluate` request's `evaluator` field.
+Install it with `pip install 'multiagent-ai[ragas]'`. It uses Ragas
+faithfulness, answer relevancy, context precision, and context recall. Ragas
+mode requires a `ground_truth` for every sample so precision and recall are
+both measured. Configure the evaluator model using the Ragas/OpenAI-compatible
+environment supported by that installed Ragas version. The heuristic
+evaluator remains offline and needs no API key.
+
+Langfuse tracing is optional: install
+`pip install 'multiagent-ai[observability]'` and set `LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY`, and optionally `LANGFUSE_HOST`. The local JSONL audit
+log works without Langfuse.
 
 ## Package layout
 
@@ -365,3 +390,4 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 | 2026-10-11 | Correctness pass | `AGENTS.md` required agents to follow scalar-only metadata, which would drop `section_titles`. That line is corrected. Numbered steps such as `1. Open the settings panel` were treated as headings and removed from the body; a numbered line is a heading only when a blank line follows it. Section filters are matched in lowercase. The blueprint claimed a cross-encoder that does not exist; that claim is removed. `serve` was opening a second Chroma client; it now reuses the one already created. `uv run pytest`: 14 passed. `--section "refund policy"` returns the Refund Policy chunk. |
 | 2026-10-31 | Architecture review | Mapped every module and wrote `docs/ARCHITECTURE.md`, `docs/CODE_MAP.md`, `docs/PRODUCTION_READINESS.md`, and `docs/ROADMAP.md`. No behavior changed. Three defects were reproduced against this tree and recorded: DOCX headings never reach the chunker, so every DOCX stores `section_title = "Document"`; `char_start`/`char_end` index a compacted body stream rather than the document text; and `reset()` leaves a live `ProductionRAG` with a null store, so a later `query` raises `AttributeError`. `uv run pytest`: 15 passed. |
 | 2026-11-01 | Chunker registry | Added `ChunkingStrategy` with `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, and `agentic`. Default stays `section`. Query rewrite is `off`, `heuristic`, or `gemini`. `compare` scores every strategy on a temporary index. Semantic breakpoints and the default agentic propositions use the local embedder and sentence splits, so the comparison runs with no API key. `uv run pytest`: 31 passed. `EMBEDDING_PROVIDER=local-hash multiagent-ai compare examples/corpus examples/eval_set.json` (two questions): `section`, `semantic`, and `agentic` composite 0.8471; `fixed`, `fixed-overlap`, `recursive`, and `parent-child` composite 0.6399. The handbook is shorter than 800 characters once headings are removed, so those four strategies each wrote one chunk and tied. Their context precision is 0 because one mixed chunk fails the precision threshold. Faithfulness, recall, and hit rate stayed 1.0 for every strategy. Answer relevance stays near 0.2 with the hashing embedder. |
+| 2026-11-01 | Query observability and Ragas | Confirmed both generators cite source/section/chunk, then added citation enforcement to Gemini sentence output. Each query now appends question, full returned chunks, and answer to configurable JSONL, with optional Langfuse observation export. Added optional Ragas evaluator and `eval`/`compare` selection; Ragas runs require ground truth to report context precision and recall. `uv lock`, Python compilation, and citation smoke check passed; 30 tests passed when excluding the HTTP TestClient `/ingest` test, which stalls in this environment. The optional Ragas runtime was not installed or exercised. |

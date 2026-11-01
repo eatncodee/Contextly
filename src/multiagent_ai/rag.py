@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from multiagent_ai.config import Settings
-from multiagent_ai.evaluation.evaluator import HeuristicEvaluator
+from multiagent_ai.evaluation.evaluator import HeuristicEvaluator, RagasEvaluator
 from multiagent_ai.generation.generator import build_generator
 from multiagent_ai.generation.pipeline import answer_question
 from multiagent_ai.generation.reranker import HybridReranker
@@ -16,6 +16,7 @@ from multiagent_ai.indexing.store import VectorStore
 from multiagent_ai.ingestion.pipeline import ingest_path
 from multiagent_ai.ingestion.strategies import build_chunker
 from multiagent_ai.models import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
+from multiagent_ai.observability import QueryObserver
 
 
 class ProductionRAG:
@@ -31,6 +32,8 @@ class ProductionRAG:
         )
         self.generator = build_generator(self.settings)
         self.evaluator = HeuristicEvaluator(self.embedder)
+        self.ragas_evaluator = RagasEvaluator(self.embedder)
+        self.observer = QueryObserver(self.settings)
         self.chunker = build_chunker(self.settings.chunker, self.settings, self.embedder)
         self.rewriter = build_rewriter(self.settings)
 
@@ -56,7 +59,7 @@ class ProductionRAG:
         filters: MetadataFilter | None = None,
         top_k: int | None = None,
     ) -> GenerationResult:
-        return answer_question(
+        result = answer_question(
             question,
             store=self.store,
             reranker=self.reranker,
@@ -66,6 +69,8 @@ class ProductionRAG:
             candidate_k=self.settings.candidate_k,
             rewriter=self.rewriter,
         )
+        self.observer.record(result)
+        return result
 
     def evaluate_result(
         self,
@@ -73,6 +78,7 @@ class ProductionRAG:
         ground_truth: str | None = None,
         relevant_section: str | None = None,
         relevant_chunk_ids: list[str] | None = None,
+        evaluator: str = "heuristic",
     ) -> EvalReport:
         sample = EvalSample(
             question=result.question,
@@ -84,10 +90,17 @@ class ProductionRAG:
             relevant_section=relevant_section,
             retrieved_sections=_retrieved_sections(result.chunks),
         )
-        return self.evaluator.evaluate(sample)
+        return self._evaluator(evaluator).evaluate(sample)
 
-    def evaluate(self, sample: EvalSample) -> EvalReport:
-        return self.evaluator.evaluate(sample)
+    def evaluate(self, sample: EvalSample, evaluator: str = "heuristic") -> EvalReport:
+        return self._evaluator(evaluator).evaluate(sample)
+
+    def _evaluator(self, name: str):
+        if name == "heuristic":
+            return self.evaluator
+        if name == "ragas":
+            return self.ragas_evaluator
+        raise ValueError(f"Unknown evaluator: {name}")
 
 
 def _retrieved_sections(chunks: list[RetrievedChunk]) -> list[str]:

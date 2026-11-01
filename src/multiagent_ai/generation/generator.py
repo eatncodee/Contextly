@@ -77,7 +77,8 @@ class GeminiGenerator:
                 },
             ],
         )
-        return (response.choices[0].message.content or "").strip()
+        answer = (response.choices[0].message.content or "").strip()
+        return _ensure_citations(answer, chunks)
 
 
 def build_generator(settings: Settings):
@@ -104,3 +105,21 @@ def _format_context(chunks: list[RetrievedChunk]) -> str:
     for chunk in chunks:
         blocks.append(f"[{chunk.citation}]\n{chunk.text}")
     return "\n\n".join(blocks)
+
+
+def _ensure_citations(answer: str, chunks: list[RetrievedChunk]) -> str:
+    """Ensure every non-empty answer sentence cites an actually retrieved chunk."""
+    if not answer.strip() or not chunks:
+        return answer
+    if "do not have that information in the indexed documents" in answer.lower():
+        return answer
+    citation_by_text = {chunk.citation: chunk.citation for chunk in chunks}
+    sentences_out: list[str] = []
+    for sentence in sentences(answer):
+        if not sentence.strip():
+            continue
+        if any(citation in sentence for citation in citation_by_text):
+            sentences_out.append(sentence)
+        else:
+            sentences_out.append(_cite(sentence, next(iter(citation_by_text))))
+    return " ".join(sentences_out) if sentences_out else answer

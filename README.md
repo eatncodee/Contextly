@@ -46,6 +46,23 @@ uv run multiagent-ai serve
 `source`, `file_type`, `section`, `section_level_max`, `page_min`, and
 `page_max`. `POST /evaluate` runs the same query and returns the rubric.
 
+Every query is appended to `./logs/queries.jsonl` (override with
+`QUERY_LOG_PATH`) with its question, all returned chunks, and generated answer.
+Install the optional Ragas evaluator and compare chunking strategies with
+Ragas metrics using:
+
+```bash
+uv sync --extra ragas
+uv run multiagent-ai compare examples/corpus examples/eval_set.json --evaluator ragas
+```
+
+Ragas requires `ground_truth` for every evaluation sample to calculate context
+precision and recall. Its LLM configuration follows the Ragas provider
+configuration; the default heuristic evaluator remains offline. To export
+query observations to Langfuse, install `uv sync --extra observability` and set
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (plus `LANGFUSE_HOST` for a
+self-hosted instance).
+
 ## Index
 
 Chroma HNSW, cosine space, `M=16`, construction ef `200`, search ef `100`.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -33,6 +34,7 @@ class EvalRequest(BaseModel):
     section: str | None = None
     file_type: str | None = None
     top_k: int | None = None
+    evaluator: Literal["heuristic", "ragas"] = "heuristic"
 
 
 def create_app(settings: Settings | None = None, rag: ProductionRAG | None = None) -> FastAPI:
@@ -116,6 +118,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             result,
             ground_truth=body.ground_truth,
             relevant_section=body.relevant_section,
+            evaluator=body.evaluator,
         )
         return {
             "answer": result.answer,

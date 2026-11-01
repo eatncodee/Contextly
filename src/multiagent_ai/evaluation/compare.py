@@ -23,6 +23,7 @@ def compare_chunkers(
     samples: list[dict],
     settings: Settings,
     chunkers: Sequence[str] | None = None,
+    evaluator: str = "heuristic",
 ) -> list[dict]:
     names = list(chunkers) if chunkers else list(BUILTIN_CHUNKERS)
     if not names:
@@ -35,18 +36,19 @@ def compare_chunkers(
                 chroma_path=Path(directory) / "chroma",
                 chunker=name,
                 collection_name="compare",
+                query_log_path=Path(directory) / "queries.jsonl",
             )
             rag = ProductionRAG(tuned)
             try:
                 ingested = rag.ingest(corpus)
-                reports = [_score(rag, sample) for sample in samples]
+                reports = [_score(rag, sample, evaluator) for sample in samples]
             finally:
                 rag.reset()
         rows.append(_summarize(name, ingested.chunks_written, reports))
     return rows
 
 
-def _score(rag: ProductionRAG, sample: dict) -> EvalReport:
+def _score(rag: ProductionRAG, sample: dict, evaluator: str) -> EvalReport:
     filters = MetadataFilter(
         source=sample.get("source"),
         section=sample.get("section_filter"),
@@ -58,6 +60,7 @@ def _score(rag: ProductionRAG, sample: dict) -> EvalReport:
         ground_truth=sample.get("ground_truth"),
         relevant_section=sample.get("relevant_section"),
         relevant_chunk_ids=sample.get("relevant_chunk_ids"),
+        evaluator=evaluator,
     )
 
 
