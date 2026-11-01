@@ -4,7 +4,6 @@ const sidebar = document.querySelector("#sidebar");
 const scrim = document.querySelector("#scrim");
 const historyEl = document.querySelector("#history");
 const thread = document.querySelector("#thread");
-const titleEl = document.querySelector("#chat-title");
 const question = document.querySelector("#question");
 const composer = document.querySelector("#composer");
 const sendBtn = document.querySelector("#send");
@@ -59,7 +58,6 @@ function openUpload() {
   dialog.showModal();
 }
 
-document.querySelector("#add-docs").addEventListener("click", openUpload);
 document.querySelector("#attach").addEventListener("click", openUpload);
 document.querySelector("#new-chat").addEventListener("click", () => {
   currentId = createChat().id;
@@ -192,7 +190,7 @@ async function ask() {
   pending.className = "bubble assistant pending";
   const who = document.createElement("div");
   who.className = "who";
-  who.textContent = "Brain";
+  who.textContent = "Contextly";
   const body = document.createElement("div");
   body.className = "body";
   body.textContent = "Searching your documents…";
@@ -259,7 +257,6 @@ function pageLabel(citation) {
 
 function render() {
   const chat = currentChat();
-  titleEl.textContent = chat?.title || "New chat";
   historyEl.replaceChildren();
   if (!chats.length) {
     const note = document.createElement("p");
@@ -300,7 +297,7 @@ function render() {
     const welcome = document.createElement("div");
     welcome.className = "welcome";
     const heading = document.createElement("h2");
-    heading.textContent = "Ask Brain.";
+    heading.textContent = "Ask your company brain";
     const copy = document.createElement("p");
     copy.textContent = "Add a PDF or text file, then ask a question. Answers stay inside the documents you uploaded.";
     const button = document.createElement("button");
@@ -318,7 +315,7 @@ function render() {
     article.className = `bubble ${message.role}`;
     const who = document.createElement("div");
     who.className = "who";
-    who.textContent = message.role === "user" ? "You" : "Brain";
+    who.textContent = message.role === "user" ? "You" : "Contextly";
     const body = document.createElement("div");
     body.className = "body";
     body.textContent = message.content;

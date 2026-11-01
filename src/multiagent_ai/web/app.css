@@ -252,15 +252,6 @@ main {
   line-height: 1;
 }
 
-.wordmark p {
-  margin: 3px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .icon-btn {
   width: 38px;
   height: 38px;
