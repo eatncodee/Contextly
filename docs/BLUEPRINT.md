@@ -362,6 +362,7 @@ this normative record:
 - `docs/PRODUCTION_READINESS.md` — gap analysis against production practice,
   with severity, evidence, and a fix per finding.
 - `docs/ROADMAP.md` — what to build next, in dependency order.
+- `docs/DESIGN_LOG.md` — chronological decisions and production-readiness notes, filled in as the work happens.
 
 Where those documents disagree with this file, this file is the intent and the
 disagreement is a bug in one of them. Two such disagreements are open: the
@@ -405,3 +406,4 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 | 2026-11-01 | Citations and refusal | Each RAG answer now includes `citations` for chunks that were used, with the passage a reader can open. The Gemini system prompt and the extractive path both say "No. The indexed documents do not contain information about that." when the documents do not contain the answer, and that reply cites nothing. |
 | 2026-11-01 | Answer tone | The Gemini system prompt now asks for a crisp answer that leads with the result, and an explanation only when the question asks for depth. |
 | 2026-11-01 | Rename | The package, CLI, and docs use the name Contextly. The import package is `contextly` and the command is `contextly`. |
+| 2026-11-02 | Design log | Added `docs/DESIGN_LOG.md` as the place for later decisions and production-readiness notes. No behavior changed. |

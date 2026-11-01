@@ -14,7 +14,8 @@ The document path started from the voice assistant
 (`Real-Time-Full-Duplex-Voice-RAG-Assistant`): Chroma, Gemini embeddings, and
 file loading. Section-aware chunking, metadata filters, the ANN configuration,
 the reranker, and the evaluator are new. Design notes and the running log live
-in `docs/BLUEPRINT.md`. Agent workflows live in `AGENTS.md` and `SKILLS.md`.
+in `docs/BLUEPRINT.md`. Later decisions go in `docs/DESIGN_LOG.md`.
+Agent workflows live in `AGENTS.md` and `SKILLS.md`.
 
 ## Setup
 
