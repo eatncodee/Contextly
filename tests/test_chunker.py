@@ -1,5 +1,5 @@
-from multiagent_ai.ingestion.chunker import chunk_document
-from multiagent_ai.models import LoadedDocument, Page
+from contextly.ingestion.chunker import chunk_document
+from contextly.models import LoadedDocument, Page
 
 HANDBOOK = """# Company Handbook
 

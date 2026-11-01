@@ -7,10 +7,10 @@ from pathlib import Path
 
 import chromadb
 
-from multiagent_ai.config import Settings
-from multiagent_ai.indexing.embeddings import Embedder
-from multiagent_ai.indexing.filters import MetadataFilter
-from multiagent_ai.models import Chunk, RetrievedChunk
+from contextly.config import Settings
+from contextly.indexing.embeddings import Embedder
+from contextly.indexing.filters import MetadataFilter
+from contextly.models import Chunk, RetrievedChunk
 
 
 class IndexMismatch(RuntimeError):

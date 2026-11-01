@@ -14,16 +14,16 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Protocol
 
-from multiagent_ai.config import Settings
-from multiagent_ai.indexing.embeddings import Embedder, HashEmbedder
-from multiagent_ai.ingestion.chunker import (
+from contextly.config import Settings
+from contextly.indexing.embeddings import Embedder, HashEmbedder
+from contextly.ingestion.chunker import (
     _Section,
     chunk_document,
     parse_sections,
     section_keys,
 )
-from multiagent_ai.models import Chunk, LoadedDocument
-from multiagent_ai.textutil import cosine, sentences, sha256_text
+from contextly.models import Chunk, LoadedDocument
+from contextly.textutil import cosine, sentences, sha256_text
 
 _SENTENCE_SPAN = re.compile(r".+?(?:[.!?](?=\s+[A-Z0-9]|$)|\Z)", re.DOTALL)
 _SEPARATORS = ("\n\n", "\n", ". ", " ", "")

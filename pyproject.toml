@@ -1,7 +1,7 @@
 [project]
-name = "multiagent-ai"
+name = "contextly"
 version = "0.1.0"
-description = "Production RAG with section-aware ingestion, ANN search, reranking, and evaluation"
+description = "Contextly: section-aware ingestion, ANN search, reranking, and evaluation"
 readme = "README.md"
 authors = [
     { name = "Rudraksh Gulati", email = "rudrakshgulati5@gmail.com" }
@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.scripts]
-multiagent-ai = "multiagent_ai:main"
+contextly = "contextly:main"
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]

@@ -1,9 +1,9 @@
 """Document loading and pluggable chunking."""
 
-from multiagent_ai.ingestion.chunker import chunk_document
-from multiagent_ai.ingestion.loaders import load_document, load_path
-from multiagent_ai.ingestion.pipeline import ingest_path
-from multiagent_ai.ingestion.strategies import (
+from contextly.ingestion.chunker import chunk_document
+from contextly.ingestion.loaders import load_document, load_path
+from contextly.ingestion.pipeline import ingest_path
+from contextly.ingestion.strategies import (
     BUILTIN_CHUNKERS,
     ChunkingStrategy,
     build_chunker,

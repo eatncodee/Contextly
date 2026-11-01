@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from multiagent_ai.generation.generator import ExtractiveGenerator, GeminiGenerator
-from multiagent_ai.generation.reranker import HybridReranker
-from multiagent_ai.generation.rewrite import QueryRewriter
-from multiagent_ai.indexing.filters import MetadataFilter
-from multiagent_ai.indexing.store import VectorStore
-from multiagent_ai.models import Citation, GenerationResult, RetrievedChunk
+from contextly.generation.generator import ExtractiveGenerator, GeminiGenerator
+from contextly.generation.reranker import HybridReranker
+from contextly.generation.rewrite import QueryRewriter
+from contextly.indexing.filters import MetadataFilter
+from contextly.indexing.store import VectorStore
+from contextly.models import Citation, GenerationResult, RetrievedChunk
 
 
 def answer_question(

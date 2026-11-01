@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import json
 
-from multiagent_ai.indexing.embeddings import Embedder
-from multiagent_ai.models import EvalReport, EvalSample
-from multiagent_ai.textutil import cosine, sentences, token_overlap
+from contextly.indexing.embeddings import Embedder
+from contextly.models import EvalReport, EvalSample
+from contextly.textutil import cosine, sentences, token_overlap
 
 
 class HeuristicEvaluator:

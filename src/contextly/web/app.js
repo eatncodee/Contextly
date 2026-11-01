@@ -1,4 +1,4 @@
-const STORAGE_KEY = "multiagent-ai-chats";
+const STORAGE_KEY = "contextly-chats";
 
 const sidebar = document.querySelector("#sidebar");
 const scrim = document.querySelector("#scrim");

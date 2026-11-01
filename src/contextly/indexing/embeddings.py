@@ -11,8 +11,8 @@ import hashlib
 import math
 from typing import Protocol
 
-from multiagent_ai.config import Settings
-from multiagent_ai.textutil import tokenize
+from contextly.config import Settings
+from contextly.textutil import tokenize
 
 
 class Embedder(Protocol):

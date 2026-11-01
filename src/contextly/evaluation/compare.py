@@ -13,11 +13,11 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
-from multiagent_ai.config import Settings
-from multiagent_ai.indexing.filters import MetadataFilter
-from multiagent_ai.ingestion.strategies import BUILTIN_CHUNKERS
-from multiagent_ai.models import EvalReport
-from multiagent_ai.rag import ProductionRAG
+from contextly.config import Settings
+from contextly.indexing.filters import MetadataFilter
+from contextly.ingestion.strategies import BUILTIN_CHUNKERS
+from contextly.models import EvalReport
+from contextly.rag import ProductionRAG
 
 
 def evaluate_chunker(

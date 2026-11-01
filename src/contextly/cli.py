@@ -7,14 +7,14 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from multiagent_ai.config import Settings
-from multiagent_ai.evaluation.compare import evaluate_chunker, record_chunker_result
-from multiagent_ai.indexing.filters import MetadataFilter, parse_filter_expression
-from multiagent_ai.rag import ProductionRAG
+from contextly.config import Settings
+from contextly.evaluation.compare import evaluate_chunker, record_chunker_result
+from contextly.indexing.filters import MetadataFilter, parse_filter_expression
+from contextly.rag import ProductionRAG
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="multiagent-ai")
+    parser = argparse.ArgumentParser(prog="contextly")
     sub = parser.add_subparsers(dest="command", required=True)
 
     ingest = sub.add_parser("ingest", help="Chunk a file or directory and write the ANN index")
@@ -183,7 +183,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "serve":
         import uvicorn
 
-        from multiagent_ai.api import create_app
+        from contextly.api import create_app
 
         uvicorn.run(create_app(rag=rag), host=args.host, port=args.port)
 

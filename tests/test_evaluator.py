@@ -1,8 +1,8 @@
 import pytest
 
-from multiagent_ai.evaluation.evaluator import HeuristicEvaluator, LLMJudgeEvaluator
-from multiagent_ai.indexing.embeddings import HashEmbedder
-from multiagent_ai.models import EvalSample
+from contextly.evaluation.evaluator import HeuristicEvaluator, LLMJudgeEvaluator
+from contextly.indexing.embeddings import HashEmbedder
+from contextly.models import EvalSample
 
 
 CONTEXT = [
