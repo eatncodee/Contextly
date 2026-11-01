@@ -52,6 +52,7 @@ class IngestReport:
     sources: list[str]
     chunks_written: int
     embedding_provider: str
+    chunker: str = "section"
 
 
 @dataclass
@@ -61,6 +62,7 @@ class GenerationResult:
     chunks: list[RetrievedChunk]
     filters: dict[str, str | int | float | bool | list[str]]
     generator: str
+    rewrites: list[str] = field(default_factory=list)
 
 
 @dataclass

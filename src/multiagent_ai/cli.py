@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 
+from multiagent_ai.config import Settings
+from multiagent_ai.evaluation.compare import compare_chunkers
 from multiagent_ai.indexing.filters import MetadataFilter, parse_filter_expression
 from multiagent_ai.rag import ProductionRAG
 
@@ -16,6 +19,7 @@ def main(argv: list[str] | None = None) -> None:
 
     ingest = sub.add_parser("ingest", help="Chunk a file or directory and write the ANN index")
     ingest.add_argument("path", type=Path)
+    ingest.add_argument("--chunker", help="fixed, fixed-overlap, section, recursive, semantic, parent-child, agentic")
 
     query = sub.add_parser("query", help="Filter, search, rerank, and answer")
     query.add_argument("question")
@@ -24,9 +28,15 @@ def main(argv: list[str] | None = None) -> None:
     query.add_argument("--section")
     query.add_argument("--file-type")
     query.add_argument("--top-k", type=int)
+    query.add_argument("--rewrite", choices=("off", "heuristic", "gemini"))
 
     evaluate = sub.add_parser("eval", help="Run questions from a JSON dataset and score them")
     evaluate.add_argument("dataset", type=Path)
+
+    compare = sub.add_parser("compare", help="Score each chunker on a corpus and an eval set")
+    compare.add_argument("path", type=Path)
+    compare.add_argument("dataset", type=Path)
+    compare.add_argument("--chunker", action="append", dest="chunkers")
 
     sub.add_parser("stats", help="Show index size and ANN settings")
     sub.add_parser("reset", help="Delete the local Chroma directory")
@@ -36,7 +46,23 @@ def main(argv: list[str] | None = None) -> None:
     serve.add_argument("--port", type=int, default=8000)
 
     args = parser.parse_args(argv)
-    rag = ProductionRAG()
+    settings = Settings.from_env()
+    if args.command == "ingest" and args.chunker:
+        settings = replace(settings, chunker=args.chunker.strip().lower())
+    if args.command == "query" and args.rewrite:
+        settings = replace(settings, query_rewrite=args.rewrite)
+
+    if args.command == "compare":
+        if not args.path.exists():
+            parser.error(f"path not found: {args.path}")
+        if not args.dataset.exists():
+            parser.error(f"dataset not found: {args.dataset}")
+        samples = json.loads(args.dataset.read_text(encoding="utf-8"))
+        rows = compare_chunkers(args.path, samples, settings, chunkers=args.chunkers)
+        print(json.dumps(rows, indent=2))
+        return
+
+    rag = ProductionRAG(settings)
 
     if args.command == "ingest":
         if not args.path.exists():
@@ -48,6 +74,7 @@ def main(argv: list[str] | None = None) -> None:
                     "sources": report.sources,
                     "chunks_written": report.chunks_written,
                     "embedding_provider": report.embedding_provider,
+                    "chunker": report.chunker,
                 },
                 indent=2,
             )
@@ -71,6 +98,7 @@ def main(argv: list[str] | None = None) -> None:
                 {
                     "answer": result.answer,
                     "generator": result.generator,
+                    "rewrites": result.rewrites,
                     "filters": result.filters,
                     "chunks": [
                         {

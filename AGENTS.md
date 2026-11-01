@@ -11,8 +11,11 @@ or scoring path.
 
 ## Invariants
 
-- Chunks do not cross section boundaries. A heading path is stored on every
-  chunk as `section_path` and `section_title`.
+- The default chunker, `section`, does not cross section boundaries. A heading
+  path is stored on every chunk as `section_path` and `section_title`. Other
+  chunkers are selected with `CHUNKER` or `ingest --chunker` and may span
+  headings. They still store those fields: `section_path` is the heading that
+  covers the most characters, and `section_titles` lists every heading touched.
 - Every chunk carries the metadata fields listed in `docs/BLUEPRINT.md`.
   Values are scalars, except `section_titles`, a list of lowercase headings.
 - Metadata filters are applied in the vector store `where` clause before the
@@ -43,6 +46,7 @@ uv run multiagent-ai ingest examples/corpus
 uv run multiagent-ai query "How long do customers have to request a refund?"
 uv run multiagent-ai query "remote days" --section "Remote Work"
 uv run multiagent-ai eval examples/eval_set.json
+uv run multiagent-ai compare examples/corpus examples/eval_set.json
 uv run multiagent-ai stats
 uv run multiagent-ai reset
 uv run pytest

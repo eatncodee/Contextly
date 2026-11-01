@@ -65,6 +65,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "message": "File ingested",
             "filename": name,
             "chunks_written": report.chunks_written,
+            "chunker": report.chunker,
             "embedding_provider": report.embedding_provider,
         }
 
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         return {
             "answer": result.answer,
             "generator": result.generator,
+            "rewrites": result.rewrites,
             "filters": result.filters,
             "chunks": [
                 {

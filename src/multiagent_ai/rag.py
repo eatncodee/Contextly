@@ -9,11 +9,13 @@ from multiagent_ai.evaluation.evaluator import HeuristicEvaluator
 from multiagent_ai.generation.generator import build_generator
 from multiagent_ai.generation.pipeline import answer_question
 from multiagent_ai.generation.reranker import HybridReranker
+from multiagent_ai.generation.rewrite import build_rewriter
 from multiagent_ai.indexing.embeddings import build_embedder
 from multiagent_ai.indexing.filters import MetadataFilter
 from multiagent_ai.indexing.store import VectorStore
 from multiagent_ai.ingestion.pipeline import ingest_path
-from multiagent_ai.models import EvalReport, EvalSample, GenerationResult, IngestReport
+from multiagent_ai.ingestion.strategies import build_chunker
+from multiagent_ai.models import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
 
 
 class ProductionRAG:
@@ -29,6 +31,8 @@ class ProductionRAG:
         )
         self.generator = build_generator(self.settings)
         self.evaluator = HeuristicEvaluator(self.embedder)
+        self.chunker = build_chunker(self.settings.chunker, self.settings, self.embedder)
+        self.rewriter = build_rewriter(self.settings)
 
     def reset(self) -> Path:
         """Remove the local Chroma directory. Nothing from the old index remains."""
@@ -43,6 +47,7 @@ class ProductionRAG:
             embedder=self.embedder,
             chunk_size=self.settings.chunk_size,
             chunk_overlap=self.settings.chunk_overlap,
+            chunker=self.chunker,
         )
 
     def query(
@@ -59,6 +64,7 @@ class ProductionRAG:
             filters=filters,
             top_k=top_k or self.settings.top_k,
             candidate_k=self.settings.candidate_k,
+            rewriter=self.rewriter,
         )
 
     def evaluate_result(
@@ -76,11 +82,19 @@ class ProductionRAG:
             relevant_chunk_ids=relevant_chunk_ids or [],
             retrieved_chunk_ids=[chunk.id for chunk in result.chunks],
             relevant_section=relevant_section,
-            retrieved_sections=[
-                str(chunk.metadata.get("section_path", "")) for chunk in result.chunks
-            ],
+            retrieved_sections=_retrieved_sections(result.chunks),
         )
         return self.evaluator.evaluate(sample)
 
     def evaluate(self, sample: EvalSample) -> EvalReport:
         return self.evaluator.evaluate(sample)
+
+
+def _retrieved_sections(chunks: list[RetrievedChunk]) -> list[str]:
+    sections: list[str] = []
+    for chunk in chunks:
+        sections.append(str(chunk.metadata.get("section_path", "")))
+        titles = chunk.metadata.get("section_titles") or []
+        if isinstance(titles, list):
+            sections.extend(str(title) for title in titles)
+    return sections

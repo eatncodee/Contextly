@@ -37,6 +37,7 @@ def chunk_document(
     chunk_size: int = 800,
     chunk_overlap: int = 120,
     ingested_at: str | None = None,
+    chunker: str = "section",
 ) -> list[Chunk]:
     """Chunk `document` without crossing section boundaries.
 
@@ -78,6 +79,8 @@ def chunk_document(
                 "token_estimate": max(1, len(body) // 4),
                 "content_hash": sha256_text(contextual),
                 "ingested_at": stamped,
+                "chunker": chunker,
+                "spans_sections": False,
             }
             chunks.append(
                 Chunk(id=chunk_id, text=contextual, body=body, metadata=metadata)
@@ -193,6 +196,15 @@ def _heading_at(lines: list[str], index: int) -> _Heading | None:
     if _ALL_CAPS.match(line) and len(line.split()) <= 8:
         return _Heading(level=1, title=line.strip())
     return None
+
+
+def parse_sections(document: LoadedDocument) -> list[_Section]:
+    """Heading spans for this document. Empty sections are already dropped."""
+    return _sections(document)
+
+
+def section_keys(path: str) -> list[str]:
+    return _section_keys(path)
 
 
 def _section_keys(path: str) -> list[str]:

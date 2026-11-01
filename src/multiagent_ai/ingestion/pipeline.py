@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from multiagent_ai.ingestion.chunker import chunk_document
 from multiagent_ai.ingestion.loaders import load_document, load_path
+from multiagent_ai.ingestion.strategies import ChunkingStrategy, SectionAwareChunker
 from multiagent_ai.indexing.embeddings import Embedder
 from multiagent_ai.indexing.store import VectorStore
 from multiagent_ai.models import IngestReport
@@ -17,17 +17,15 @@ def ingest_path(
     embedder: Embedder,
     chunk_size: int,
     chunk_overlap: int,
+    chunker: ChunkingStrategy | None = None,
 ) -> IngestReport:
+    chunker = chunker or SectionAwareChunker(chunk_size, chunk_overlap)
     files = load_path(path)
     written = 0
     sources: list[str] = []
     for file_path, source in files:
         document = load_document(file_path, source=source)
-        chunks = chunk_document(
-            document,
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
-        )
+        chunks = chunker.chunk(document)
         store.delete_source(source)
         if not chunks:
             sources.append(source)
@@ -40,4 +38,5 @@ def ingest_path(
         sources=sources,
         chunks_written=written,
         embedding_provider=embedder.name,
+        chunker=chunker.name,
     )

@@ -46,7 +46,7 @@ files (pdf, docx, txt, md)
   loaders.page text
         |
         v
-  section-aware chunker
+  chunker (section by default)
         |
         v
   chunk + full metadata + contextual text
@@ -56,6 +56,9 @@ files (pdf, docx, txt, md)
         |
         v
   Chroma HNSW collection   <-- ANN index
+        |
+        v
+  optional query rewrite
         |
         v
   metadata filter + semantic query
@@ -76,8 +79,9 @@ Public entry point: `ProductionRAG` in `src/multiagent_ai/rag.py`.
 - `query(question, filters)` runs phase 2.
 - `evaluate(samples)` runs phase 2 and then the evaluator.
 
-A CLI (`ingest`, `query`, `eval`, `stats`, `serve`) and a small FastAPI app
-call the same object.
+A CLI (`ingest`, `query`, `eval`, `compare`, `stats`, `serve`) and a small FastAPI app
+call the same object. `compare` rebuilds a temporary index per chunker and
+prints mean heuristic scores. It does not write the caller's collection.
 
 ## Phase 1 — ingestion
 
@@ -114,6 +118,34 @@ Page markers (`@@PAGE:n@@`) are inserted between PDF pages before parsing and
 are not treated as content. `page_start` and `page_end` on each chunk come
 from those markers.
 
+### Selectable chunkers
+
+Ingestion calls a `ChunkingStrategy`. The default name is `section`. Set
+`CHUNKER` or pass `ingest --chunker`. A new strategy is a class with `name`
+and `chunk(document) -> list[Chunk]`, registered with `register_chunker`.
+The builder receives `Settings` and the active embedder.
+
+| Name | Cut |
+| --- | --- |
+| `fixed` | Character windows. No overlap. May cross headings. |
+| `fixed-overlap` | The same windows, stepped by `chunk_size - chunk_overlap`. |
+| `section` | Headings are hard boundaries, then size and overlap inside the section. |
+| `recursive` | Paragraph, line, sentence, word, then characters. |
+| `semantic` | Sentences stay together until the adjacent embedding distance is above the percentile of those distances and above the smallest distance. The active embedder is used. A group longer than `chunk_size` falls back to the recursive cut. |
+| `parent-child` | Recursive parents (`PARENT_CHUNK_SIZE`, default 2000) and smaller children (`CHILD_CHUNK_SIZE`, default 400). Children are what get embedded. `parent_text` is stored on the child and substituted once per parent after rerank. |
+| `agentic` | Each window (`PARENT_CHUNK_SIZE`) becomes propositions. `AGENTIC_PROPOSITIONS=sentences` (default) splits on sentences and does not call a model. `gemini` asks the chat model for a JSON `facts` array. A reply that is not that JSON falls back to sentences for that window. `proposition_source` records which one was used. |
+
+`chunker` names the strategy. `spans_sections` is true when the chunk touches
+more than one heading. `section_path` is the heading that covers the most
+characters. `section_titles` lists every heading the chunk touches, so a
+section filter still matches. Offsets for every strategy except `section`
+index the concatenated section bodies, not the raw file bytes.
+
+`multiagent-ai compare CORPUS DATASET` prints, for each strategy, the chunk
+count and the mean faithfulness, answer relevance, context precision, context
+recall, retrieval hit rate, and composite. Hit rate matches the expected
+section against `section_path` and `section_titles`.
+
 ### Metadata on every chunk
 
 Chroma metadata values are scalars, plus one list (`section_titles`) so a section filter can use list membership. Every chunk stores:
@@ -135,6 +167,8 @@ Chroma metadata values are scalars, plus one list (`section_titles`) so a sectio
 | `token_estimate` | `len(body) / 4`, at least 1 |
 | `content_hash` | SHA-256 of the contextual chunk text |
 | `ingested_at` | UTC timestamp |
+| `chunker` | Strategy name, `section` by default |
+| `spans_sections` | True when the chunk touches more than one heading |
 
 Re-ingest deletes existing rows for that `source`, then inserts the new
 chunks. The index does not accumulate obsolete sections after an edit.
@@ -191,6 +225,16 @@ lowercase. Chroma's metadata `$contains` operator checks list membership, so
 a partial word such as `Refund` does not match.
 
 The CLI also accepts `source:handbook.md file_type:md` and `--section "Refund Policy"`. The one-line filter expression splits on spaces, so a multi-word heading goes through `--section`.
+
+### Query rewrite
+
+`QUERY_REWRITE=off` (the default) searches the question as asked. `heuristic`
+also searches the content words, and any clause split on `and`, `or`, or `;`.
+`gemini` asks the chat model for three search queries and requires
+`GEMINI_API_KEY`. The original question is always first. Each variant is its
+own ANN query under the same metadata filter. Hits merge by id, keeping the
+higher semantic score, then trim to `candidate_k`. The hybrid reranker scores
+the original question. `query --rewrite` overrides the setting for one command.
 
 ### Semantic search
 
@@ -264,26 +308,47 @@ src/multiagent_ai/
   rag.py               ProductionRAG facade
   cli.py               ingest, query, eval, stats, serve
   api.py               HTTP wrapper around the facade
-  ingestion/           loaders, section chunker, ingest pipeline
+  ingestion/           loaders, section chunker, strategy registry, ingest pipeline
   indexing/            embeddings, metadata filters, Chroma ANN store
-  generation/          reranker, generators, query pipeline
-  evaluation/          heuristic evaluator and optional LLM judge
+  generation/          rewrite, reranker, generators, query pipeline
+  evaluation/          heuristic evaluator, strategy comparison, optional LLM judge
 docs/BLUEPRINT.md      this file
 AGENTS.md              instructions for an agent working in this repo
 SKILLS.md              ingest, generate, and evaluate skills
 ```
 
+## Further reading
+
+`docs/` also holds a descriptive map of the code as built, kept separate from
+this normative record:
+
+- `docs/ARCHITECTURE.md` — component, sequence, and state diagrams.
+- `docs/CODE_MAP.md` — file-by-file symbol inventory and test coverage gaps.
+- `docs/PRODUCTION_READINESS.md` — gap analysis against production practice,
+  with severity, evidence, and a fix per finding.
+- `docs/ROADMAP.md` — what to build next, in dependency order.
+
+Where those documents disagree with this file, this file is the intent and the
+disagreement is a bug in one of them. Two such disagreements are open: the
+`char_start`/`char_end` description under "Metadata on every chunk" does not
+match the implementation, and DOCX documents do not currently recover their
+headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
+
 ## Decisions
 
-1. Section boundaries are hard. A short section stays its own chunk so the
-   metadata still names the right heading. Merging neighbors would improve
-   token packing and damage filtering.
+1. For the `section` chunker, section boundaries are hard. A short section
+   stays its own chunk so the metadata still names the right heading. Merging
+   neighbors would improve token packing and damage filtering. Other chunkers
+   may cross a heading; `spans_sections` records that.
 2. The local embedder is hashed n-grams, not a silent call to a hosted model.
    Quality is lower than Gemini. The collection records which one was used.
 3. Reranking is the hybrid scorer only. No cross-encoder is installed.
-4. The voice assistant's fixed 1000-character window is not reused. The new
-   default is 800 characters with 120 characters of overlap inside a section.
+4. The voice assistant's fixed 1000-character window is not the default. The
+   default is the section chunker at 800 characters with 120 characters of
+   overlap inside a section. `fixed` and `fixed-overlap` are selectable.
 5. Python stays on 3.14 because that is the version pinned in this repo.
+6. Query rewrite is off unless `QUERY_REWRITE` or `--rewrite` says otherwise.
+   Rerank is not pointed at the rewritten string.
 
 ## Action log
 
@@ -298,3 +363,5 @@ SKILLS.md              ingest, generate, and evaluate skills
 | 2026-10-10 | Verification | `uv run pytest`: 13 passed. CLI ingest of `examples/corpus` wrote 3 chunks with `local-hash`. The refund query returned only the Refund Policy chunk and cited the 30-day sentence. `--section "Remote Work"` returned only that section. `eval` on both questions: faithfulness 1.0, context precision 1.0, context recall 1.0, retrieval hit rate 1.0. Answer relevance stays near 0.2 with the hashing embedder, which is expected; that metric is cosine in a hashed bag-of-words space, not a Gemini space. `stats` showed cosine HNSW with M 16, construction ef 200, search ef 100. |
 | 2026-10-31 | Empty index | `multiagent-ai reset` deletes the Chroma directory instead of leaving an empty collection inside the old files. No local Chroma directory was present in this workspace before that command existed. |
 | 2026-10-11 | Correctness pass | `AGENTS.md` required agents to follow scalar-only metadata, which would drop `section_titles`. That line is corrected. Numbered steps such as `1. Open the settings panel` were treated as headings and removed from the body; a numbered line is a heading only when a blank line follows it. Section filters are matched in lowercase. The blueprint claimed a cross-encoder that does not exist; that claim is removed. `serve` was opening a second Chroma client; it now reuses the one already created. `uv run pytest`: 14 passed. `--section "refund policy"` returns the Refund Policy chunk. |
+| 2026-10-31 | Architecture review | Mapped every module and wrote `docs/ARCHITECTURE.md`, `docs/CODE_MAP.md`, `docs/PRODUCTION_READINESS.md`, and `docs/ROADMAP.md`. No behavior changed. Three defects were reproduced against this tree and recorded: DOCX headings never reach the chunker, so every DOCX stores `section_title = "Document"`; `char_start`/`char_end` index a compacted body stream rather than the document text; and `reset()` leaves a live `ProductionRAG` with a null store, so a later `query` raises `AttributeError`. `uv run pytest`: 15 passed. |
+| 2026-11-01 | Chunker registry | Added `ChunkingStrategy` with `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, and `agentic`. Default stays `section`. Query rewrite is `off`, `heuristic`, or `gemini`. `compare` scores every strategy on a temporary index. Semantic breakpoints and the default agentic propositions use the local embedder and sentence splits, so the comparison runs with no API key. `uv run pytest`: 31 passed. `EMBEDDING_PROVIDER=local-hash multiagent-ai compare examples/corpus examples/eval_set.json` (two questions): `section`, `semantic`, and `agentic` composite 0.8471; `fixed`, `fixed-overlap`, `recursive`, and `parent-child` composite 0.6399. The handbook is shorter than 800 characters once headings are removed, so those four strategies each wrote one chunk and tied. Their context precision is 0 because one mixed chunk fails the precision threshold. Faithfulness, recall, and hit rate stayed 1.0 for every strategy. Answer relevance stays near 0.2 with the hashing embedder. |

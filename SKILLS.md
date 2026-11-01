@@ -10,8 +10,10 @@ metadata written to the index.
 
 1. Read the metadata table and the section-chunking rules in `docs/BLUEPRINT.md`.
 2. Load pages in `src/multiagent_ai/ingestion/loaders.py`. Do not chunk there.
-3. Detect headings and split inside `src/multiagent_ai/ingestion/chunker.py`.
-   A chunk must not contain text from two sections.
+3. The default chunker is `section` in `ingestion/chunker.py`. It must not
+   cross sections. Other strategies are classes in `ingestion/strategies.py`,
+   registered with `register_chunker`. They may cross headings and still fill
+   every metadata field.
 4. Put every field from the blueprint on `Chunk.metadata`. Scalars only, except `section_titles`.
 5. Embed `Chunk.text` (the text with the `[section path]` prefix) and upsert
    through `VectorStore`. Delete the previous rows for that `source` first.
@@ -22,8 +24,10 @@ metadata written to the index.
 
 Use this when changing retrieval, filters, reranking, or the answer prompt.
 
-1. Keep the order: metadata filter, ANN semantic search, hybrid rerank,
-   diversity pass, grounded generation.
+1. Keep the order: optional query rewrite, metadata filter, ANN semantic
+   search, hybrid rerank, diversity pass, parent expansion, grounded generation.
+   Rewrite variants are extra probes. Rerank still uses the original question.
+   The default rewriter is `off`.
 2. Add filter fields in `MetadataFilter.to_where` so they run inside Chroma,
    not as a Python loop after a full scan.
 3. Ask the index for `candidate_k` neighbors, then rerank down to `top_k`.
