@@ -281,7 +281,9 @@ The system prompt requires the model to use only the retrieved chunks and to
 cite each claim as `[source | section_path | chunk_index]`. When the chunks
 do not contain the answer, the model must not guess or use outside knowledge.
 It must say no, with exactly: "No. The indexed documents do not contain
-information about that."
+information about that." The same prompt asks for a helpful, crisp answer
+that leads with the result, and for an explanation only when the question
+asks for depth, such as why, how, or an explicit request to explain.
 
 Every RAG call returns `citations` for the chunks that were retrieved and
 used. Each citation stores the chunk id, the same label, source, section
@@ -387,3 +389,4 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 | 2026-11-01 | Chunker registry | Added `ChunkingStrategy` with `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, and `agentic`. Default stays `section`. Query rewrite is `off`, `heuristic`, or `gemini`. `compare` scores every strategy on a temporary index. Semantic breakpoints and the default agentic propositions use the local embedder and sentence splits, so the comparison runs with no API key. `uv run pytest`: 31 passed. `EMBEDDING_PROVIDER=local-hash multiagent-ai compare examples/corpus examples/eval_set.json` (two questions): `section`, `semantic`, and `agentic` composite 0.8471; `fixed`, `fixed-overlap`, `recursive`, and `parent-child` composite 0.6399. The handbook is shorter than 800 characters once headings are removed, so those four strategies each wrote one chunk and tied. Their context precision is 0 because one mixed chunk fails the precision threshold. Faithfulness, recall, and hit rate stayed 1.0 for every strategy. Answer relevance stays near 0.2 with the hashing embedder. |
 | 2026-11-01 | Chat page | `serve` returns a dark chat UI at `/`. Uploads of PDF, DOCX, TXT, and Markdown go through the existing ingest route. The sidebar keeps chat history in `localStorage`. `GET /documents` groups chunks by source. |
 | 2026-11-01 | Citations and refusal | Each RAG answer now includes `citations` for chunks that were used, with the passage a reader can open. The Gemini system prompt and the extractive path both say "No. The indexed documents do not contain information about that." when the documents do not contain the answer, and that reply cites nothing. |
+| 2026-11-01 | Answer tone | The Gemini system prompt now asks for a crisp answer that leads with the result, and an explanation only when the question asks for depth. |

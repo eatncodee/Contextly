@@ -78,4 +78,7 @@ Do not restore fixed-size chunking or a search function that drops metadata.
   required sentence is: "No. The indexed documents do not contain information
   about that." Do not invent a fact, infer one, or answer from outside
   knowledge. The Gemini system prompt uses that same rule.
+- The Gemini system prompt asks for a helpful, crisp answer that leads with
+  the result. It explains only when the question asks for depth, such as
+  why, how, or an explicit request to explain.
 

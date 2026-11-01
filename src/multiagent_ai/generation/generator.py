@@ -24,7 +24,8 @@ Rules:
 - Cite only chunks you actually use. Do not cite a chunk that does not support the claim.
 - If the chunks do not contain the answer, do not guess, infer, or use outside knowledge.
 - When the information is not in the documents, say no. Reply with exactly this sentence and nothing else: No. The indexed documents do not contain information about that.
-- Keep the answer direct.
+- Be a helpful agent. Use a crisp tone. Lead with the answer in one or two sentences.
+- Explain only when the user asks an in-depth question, such as why, how, or a request to explain. Otherwise do not add background.
 """
 
 
