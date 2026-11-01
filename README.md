@@ -1,4 +1,4 @@
-# Production RAG
+# Contextly
 
 Two-phase retrieval for documents:
 
@@ -31,14 +31,14 @@ weaker than Gemini. The collection records which embedder built it.
 ## Use
 
 ```bash
-uv run multiagent-ai ingest examples/corpus
-uv run multiagent-ai query "How long do customers have to request a refund?"
-uv run multiagent-ai query "remote days" --section "Remote Work"
-uv run multiagent-ai query "refund and remote days" --rewrite heuristic
-uv run multiagent-ai eval examples/eval_set.json
-CHUNKER=fixed uv run multiagent-ai compare examples/chunker_bench examples/chunker_bench/eval.json
-uv run multiagent-ai stats
-uv run multiagent-ai serve
+uv run contextly ingest examples/corpus
+uv run contextly query "How long do customers have to request a refund?"
+uv run contextly query "remote days" --section "Remote Work"
+uv run contextly query "refund and remote days" --rewrite heuristic
+uv run contextly eval examples/eval_set.json
+CHUNKER=fixed uv run contextly compare examples/chunker_bench examples/chunker_bench/eval.json
+uv run contextly stats
+uv run contextly serve
 ```
 
 Open `http://127.0.0.1:8000` for the chat page. **Add docs** on the empty

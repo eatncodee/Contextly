@@ -8,8 +8,8 @@ from pathlib import Path
 from docx import Document
 from pypdf import PdfReader
 
-from multiagent_ai.models import LoadedDocument, Page
-from multiagent_ai.textutil import sha256_text
+from contextly.models import LoadedDocument, Page
+from contextly.textutil import sha256_text
 
 SUPPORTED = {".pdf", ".docx", ".txt", ".md", ".markdown"}
 

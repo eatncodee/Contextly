@@ -10,10 +10,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from multiagent_ai.config import Settings
-from multiagent_ai.indexing.filters import MetadataFilter
-from multiagent_ai.ingestion.loaders import UnsupportedFileType
-from multiagent_ai.rag import ProductionRAG
+from contextly.config import Settings
+from contextly.indexing.filters import MetadataFilter
+from contextly.ingestion.loaders import UnsupportedFileType
+from contextly.rag import ProductionRAG
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -41,7 +41,7 @@ class EvalRequest(BaseModel):
 
 def create_app(settings: Settings | None = None, rag: ProductionRAG | None = None) -> FastAPI:
     rag = rag or ProductionRAG(settings)
-    app = FastAPI(title="Production RAG", version="0.1.0")
+    app = FastAPI(title="Contextly", version="0.1.0")
     app.state.rag = rag
 
     @app.get("/health")

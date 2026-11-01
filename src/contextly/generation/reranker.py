@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 from collections import Counter
 
-from multiagent_ai.models import RetrievedChunk
-from multiagent_ai.textutil import token_overlap, tokenize
+from contextly.models import RetrievedChunk
+from contextly.textutil import token_overlap, tokenize
 
 
 class HybridReranker:

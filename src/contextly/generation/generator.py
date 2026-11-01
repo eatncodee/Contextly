@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from multiagent_ai.config import Settings
-from multiagent_ai.models import RetrievedChunk
-from multiagent_ai.textutil import query_coverage, sentences
+from contextly.config import Settings
+from contextly.models import RetrievedChunk
+from contextly.textutil import query_coverage, sentences
 
 NO_INFORMATION = "No. The indexed documents do not contain information about that."
 

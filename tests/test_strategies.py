@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from multiagent_ai.config import Settings
-from multiagent_ai.generation.pipeline import expand_parents
-from multiagent_ai.generation.rewrite import HeuristicRewriter, build_rewriter
-from multiagent_ai.indexing.embeddings import HashEmbedder
-from multiagent_ai.ingestion.strategies import (
+from contextly.config import Settings
+from contextly.generation.pipeline import expand_parents
+from contextly.generation.rewrite import HeuristicRewriter, build_rewriter
+from contextly.indexing.embeddings import HashEmbedder
+from contextly.ingestion.strategies import (
     BUILTIN_CHUNKERS,
     AgenticChunker,
     FixedOverlapChunker,
@@ -22,9 +22,9 @@ from multiagent_ai.ingestion.strategies import (
     parse_facts,
     register_chunker,
 )
-from multiagent_ai.models import LoadedDocument, Page, RetrievedChunk
-from multiagent_ai.rag import ProductionRAG
-from multiagent_ai.textutil import sentences
+from contextly.models import LoadedDocument, Page, RetrievedChunk
+from contextly.rag import ProductionRAG
+from contextly.textutil import sentences
 
 HANDBOOK = """# Company Handbook
 
@@ -181,7 +181,7 @@ def test_parent_expansion_keeps_one_copy_of_the_parent():
 
 
 def test_bench_corpus_is_longer_than_one_fixed_window():
-    from multiagent_ai.ingestion.loaders import load_document
+    from contextly.ingestion.loaders import load_document
 
     document = load_document(
         Path("examples/chunker_bench/manual.md"),
@@ -193,7 +193,7 @@ def test_bench_corpus_is_longer_than_one_fixed_window():
 
 
 def test_compare_scores_only_the_named_chunker(tmp_path):
-    from multiagent_ai.evaluation.compare import evaluate_chunker, record_chunker_result
+    from contextly.evaluation.compare import evaluate_chunker, record_chunker_result
 
     corpus = tmp_path / "corpus"
     corpus.mkdir()

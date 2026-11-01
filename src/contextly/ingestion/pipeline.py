@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from multiagent_ai.ingestion.loaders import load_document, load_path
-from multiagent_ai.ingestion.strategies import ChunkingStrategy, SectionAwareChunker
-from multiagent_ai.indexing.embeddings import Embedder
-from multiagent_ai.indexing.store import VectorStore
-from multiagent_ai.models import IngestReport
+from contextly.ingestion.loaders import load_document, load_path
+from contextly.ingestion.strategies import ChunkingStrategy, SectionAwareChunker
+from contextly.indexing.embeddings import Embedder
+from contextly.indexing.store import VectorStore
+from contextly.models import IngestReport
 
 
 def ingest_path(

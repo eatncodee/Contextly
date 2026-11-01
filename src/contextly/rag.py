@@ -4,18 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from multiagent_ai.config import Settings
-from multiagent_ai.evaluation.evaluator import HeuristicEvaluator
-from multiagent_ai.generation.generator import build_generator
-from multiagent_ai.generation.pipeline import answer_question
-from multiagent_ai.generation.reranker import HybridReranker
-from multiagent_ai.generation.rewrite import build_rewriter
-from multiagent_ai.indexing.embeddings import build_embedder
-from multiagent_ai.indexing.filters import MetadataFilter
-from multiagent_ai.indexing.store import VectorStore
-from multiagent_ai.ingestion.pipeline import ingest_path
-from multiagent_ai.ingestion.strategies import build_chunker
-from multiagent_ai.models import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
+from contextly.config import Settings
+from contextly.evaluation.evaluator import HeuristicEvaluator
+from contextly.generation.generator import build_generator
+from contextly.generation.pipeline import answer_question
+from contextly.generation.reranker import HybridReranker
+from contextly.generation.rewrite import build_rewriter
+from contextly.indexing.embeddings import build_embedder
+from contextly.indexing.filters import MetadataFilter
+from contextly.indexing.store import VectorStore
+from contextly.ingestion.pipeline import ingest_path
+from contextly.ingestion.strategies import build_chunker
+from contextly.models import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
 
 
 class ProductionRAG:

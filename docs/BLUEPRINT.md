@@ -1,7 +1,6 @@
-# Production RAG blueprint
+# Contextly
 
-This file is the living design record for the production retrieval system in
-`multiagent-ai`. Update it whenever a design choice, implementation step, or
+This file is the living design record for Contextly. Update it whenever a design choice, implementation step, or
 verification result changes. Future work should start here.
 
 ## Goal
@@ -73,7 +72,7 @@ files (pdf, docx, txt, md)
   evaluator (faithfulness, relevance, context precision/recall, hit rate)
 ```
 
-Public entry point: `ProductionRAG` in `src/multiagent_ai/rag.py`.
+Public entry point: `ProductionRAG` in `src/contextly/rag.py`.
 
 - `ingest(path)` runs phase 1.
 - `query(question, filters)` runs phase 2.
@@ -83,7 +82,7 @@ A CLI (`ingest`, `query`, `eval`, `compare`, `stats`, `serve`) and a small FastA
 call the same object. `compare` scores the one active chunker on a temporary
 index and records that row in a ledger. It does not write the caller's collection.
 
-`multiagent-ai serve` also serves a dark chat page at `/`. The page posts files
+`contextly serve` also serves a dark chat page at `/`. The page posts files
 to `POST /ingest` and questions to `POST /query`. `GET /documents` lists indexed
 sources and chunk counts. Chat transcripts stay in the browser; the index only
 stores document chunks.
@@ -151,7 +150,7 @@ and `compare --chunker` override it for one command. Switching strategies is
 an environment change. The code default, when `CHUNKER` is unset, stays
 `section`.
 
-`multiagent-ai compare CORPUS DATASET` scores that one chunker. It writes
+`contextly compare CORPUS DATASET` scores that one chunker. It writes
 `chunker_results.json` beside the dataset, replacing the row for the same
 name and leaving every other row. `composite_delta` is the difference from
 the `fixed` row after that row has been recorded. The printed metrics are
@@ -221,7 +220,7 @@ better neighbors and costs more comparisons.
 
 These parameters are stored on the collection at creation. Chroma does not
 rebuild HNSW when metadata is edited later, so changing them means creating a
-new collection and re-ingesting. `multiagent-ai reset` deletes the Chroma
+new collection and re-ingesting. `contextly reset` deletes the Chroma
 directory. The next ingest creates a new empty HNSW collection.
 
 Chroma stays the store. Its local engine is HNSW, and the metadata `where`
@@ -337,7 +336,7 @@ not silently become a high score.
 ## Package layout
 
 ```
-src/multiagent_ai/
+src/contextly/
   config.py            environment and index settings
   models.py            documents, chunks, hits, answers, eval samples
   rag.py               ProductionRAG facade
@@ -390,18 +389,19 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 
 | When | Step | Outcome |
 | --- | --- | --- |
-| 2026-10-10 | Read this repo | Empty package `multiagent_ai` on Python 3.14, `uv` build, no RAG code yet. |
+| 2026-10-10 | Read this repo | Empty package `contextly` on Python 3.14, `uv` build, no RAG code yet. |
 | 2026-10-10 | Read the voice assistant | Useful pieces are config, Chroma, Gemini embeddings, file loading, flat chunking, and grounded generation. Chunk metadata is only `source` and `chunk_no`. Search discards scores and metadata. Embeddings are one call per string. `router.get("/count")` is missing its decorator. |
 | 2026-10-10 | Design | Two-phase pipeline above. Documented here before implementation so the code follows one metadata schema and one search order: filter, ANN, rerank, generate, evaluate. |
 | 2026-10-10 | Implement | Added ingestion, HNSW store, hybrid rerank, grounded generation, heuristic evaluator, CLI, and HTTP API. Dependencies installed with `uv` on Python 3.14. |
 | 2026-10-10 | Chroma filter check | Metadata `$contains` is list membership, not a substring. A string `section_path` filter returned no rows. Chunks now store `section_titles` and section filters use that list. |
 | 2026-10-10 | Answer quality | The first end-to-end query quoted the remote-work sentence inside a refund answer because any shared stopword counted as overlap, and `top_k` kept every chunk in a 3-chunk index. Extractive quotes now require content-word coverage of 0.34. The reranker drops candidates below 45% of the best score. |
 | 2026-10-10 | Verification | `uv run pytest`: 13 passed. CLI ingest of `examples/corpus` wrote 3 chunks with `local-hash`. The refund query returned only the Refund Policy chunk and cited the 30-day sentence. `--section "Remote Work"` returned only that section. `eval` on both questions: faithfulness 1.0, context precision 1.0, context recall 1.0, retrieval hit rate 1.0. Answer relevance stays near 0.2 with the hashing embedder, which is expected; that metric is cosine in a hashed bag-of-words space, not a Gemini space. `stats` showed cosine HNSW with M 16, construction ef 200, search ef 100. |
-| 2026-10-31 | Empty index | `multiagent-ai reset` deletes the Chroma directory instead of leaving an empty collection inside the old files. No local Chroma directory was present in this workspace before that command existed. |
+| 2026-10-31 | Empty index | `contextly reset` deletes the Chroma directory instead of leaving an empty collection inside the old files. No local Chroma directory was present in this workspace before that command existed. |
 | 2026-10-11 | Correctness pass | `AGENTS.md` required agents to follow scalar-only metadata, which would drop `section_titles`. That line is corrected. Numbered steps such as `1. Open the settings panel` were treated as headings and removed from the body; a numbered line is a heading only when a blank line follows it. Section filters are matched in lowercase. The blueprint claimed a cross-encoder that does not exist; that claim is removed. `serve` was opening a second Chroma client; it now reuses the one already created. `uv run pytest`: 14 passed. `--section "refund policy"` returns the Refund Policy chunk. |
 | 2026-10-31 | Architecture review | Mapped every module and wrote `docs/ARCHITECTURE.md`, `docs/CODE_MAP.md`, `docs/PRODUCTION_READINESS.md`, and `docs/ROADMAP.md`. No behavior changed. Three defects were reproduced against this tree and recorded: DOCX headings never reach the chunker, so every DOCX stores `section_title = "Document"`; `char_start`/`char_end` index a compacted body stream rather than the document text; and `reset()` leaves a live `ProductionRAG` with a null store, so a later `query` raises `AttributeError`. `uv run pytest`: 15 passed. |
 | 2026-11-01 | Chunker registry | Added `ChunkingStrategy` with `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, and `agentic`. Default stays `section`. Query rewrite is `off`, `heuristic`, or `gemini`. Semantic breakpoints and the default agentic propositions use the local embedder and sentence splits, so a run needs no API key. |
-| 2026-11-01 | One chunker per run | `compare` scores only the chunker named by `CHUNKER` or `--chunker` and upserts that row into `chunker_results.json`. `uv run pytest`: 32 passed. `EMBEDDING_PROVIDER=local-hash multiagent-ai compare examples/chunker_bench examples/chunker_bench/eval.json --chunker fixed` wrote 4 chunks over 4 questions: faithfulness 0.125, answer relevance 0.3477, context precision 0.25, context recall 0.0, retrieval hit rate 1.0, composite 0.3445. The next strategy is a later run after `CHUNKER` changes. |
+| 2026-11-01 | One chunker per run | `compare` scores only the chunker named by `CHUNKER` or `--chunker` and upserts that row into `chunker_results.json`. `uv run pytest`: 32 passed. `EMBEDDING_PROVIDER=local-hash contextly compare examples/chunker_bench examples/chunker_bench/eval.json --chunker fixed` wrote 4 chunks over 4 questions: faithfulness 0.125, answer relevance 0.3477, context precision 0.25, context recall 0.0, retrieval hit rate 1.0, composite 0.3445. The next strategy is a later run after `CHUNKER` changes. |
 | 2026-11-01 | Chat page | `serve` returns a dark chat UI at `/`. Uploads of PDF, DOCX, TXT, and Markdown go through the existing ingest route. The sidebar keeps chat history in `localStorage`. `GET /documents` groups chunks by source. |
 | 2026-11-01 | Citations and refusal | Each RAG answer now includes `citations` for chunks that were used, with the passage a reader can open. The Gemini system prompt and the extractive path both say "No. The indexed documents do not contain information about that." when the documents do not contain the answer, and that reply cites nothing. |
 | 2026-11-01 | Answer tone | The Gemini system prompt now asks for a crisp answer that leads with the result, and an explanation only when the question asks for depth. |
+| 2026-11-01 | Rename | The package, CLI, and docs use the name Contextly. The import package is `contextly` and the command is `contextly`. |

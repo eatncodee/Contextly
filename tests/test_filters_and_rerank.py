@@ -1,6 +1,6 @@
-from multiagent_ai.generation.reranker import HybridReranker
-from multiagent_ai.indexing.filters import MetadataFilter, parse_filter_expression
-from multiagent_ai.models import RetrievedChunk
+from contextly.generation.reranker import HybridReranker
+from contextly.indexing.filters import MetadataFilter, parse_filter_expression
+from contextly.models import RetrievedChunk
 
 
 def test_filter_where_clause_combines_with_and():

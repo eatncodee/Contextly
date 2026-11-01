@@ -9,7 +9,7 @@ Use this when adding a file type, changing chunk boundaries, or changing the
 metadata written to the index.
 
 1. Read the metadata table and the section-chunking rules in `docs/BLUEPRINT.md`.
-2. Load pages in `src/multiagent_ai/ingestion/loaders.py`. Do not chunk there.
+2. Load pages in `src/contextly/ingestion/loaders.py`. Do not chunk there.
 3. The default chunker is `section` in `ingestion/chunker.py`. It must not
    cross sections. Other strategies are classes in `ingestion/strategies.py`,
    registered with `register_chunker`. They may cross headings and still fill

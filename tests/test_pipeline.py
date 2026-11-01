@@ -3,12 +3,12 @@ from pathlib import Path
 from docx import Document
 from fastapi.testclient import TestClient
 
-from multiagent_ai.api import create_app
-from multiagent_ai.config import Settings
-from multiagent_ai.indexing.embeddings import HashEmbedder
-from multiagent_ai.indexing.filters import MetadataFilter
-from multiagent_ai.indexing.store import IndexMismatch, VectorStore
-from multiagent_ai.rag import ProductionRAG
+from contextly.api import create_app
+from contextly.config import Settings
+from contextly.indexing.embeddings import HashEmbedder
+from contextly.indexing.filters import MetadataFilter
+from contextly.indexing.store import IndexMismatch, VectorStore
+from contextly.rag import ProductionRAG
 
 
 def _settings(tmp_path: Path) -> Settings:

@@ -10,9 +10,9 @@ import re
 from collections.abc import Callable
 from typing import Protocol
 
-from multiagent_ai.config import Settings
-from multiagent_ai.ingestion.strategies import _json_strings
-from multiagent_ai.textutil import content_tokens
+from contextly.config import Settings
+from contextly.ingestion.strategies import _json_strings
+from contextly.textutil import content_tokens
 
 _CLAUSE = re.compile(r"\s+(?:and|or)\s+|;\s*", re.IGNORECASE)
 

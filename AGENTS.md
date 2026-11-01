@@ -2,7 +2,7 @@
 
 Mandatory: before any work in this repo, read this file and follow every instruction in it, including anything added under Additions. Then read `docs/BLUEPRINT.md` and follow it. Update `docs/BLUEPRINT.md` in the same change when behavior changes.
 
-This repository is a production RAG system with two phases: ingestion and
+This repository is Contextly, a production RAG system with two phases: ingestion and
 generation.
 
 `SKILLS.md` describes the three workflows an agent should follow: ingest,
@@ -38,22 +38,22 @@ or scoring path.
 
 ## Layout
 
-- `src/multiagent_ai/ingestion/` phase 1 loading and section-aware chunking
-- `src/multiagent_ai/indexing/` embeddings, filters, Chroma HNSW store
-- `src/multiagent_ai/generation/` rerank, grounded generation, query pipeline
-- `src/multiagent_ai/evaluation/` heuristic evaluator and optional LLM judge
-- `src/multiagent_ai/rag.py` the `ProductionRAG` facade used by the CLI and API
+- `src/contextly/ingestion/` phase 1 loading and section-aware chunking
+- `src/contextly/indexing/` embeddings, filters, Chroma HNSW store
+- `src/contextly/generation/` rerank, grounded generation, query pipeline
+- `src/contextly/evaluation/` heuristic evaluator and optional LLM judge
+- `src/contextly/rag.py` the `ProductionRAG` facade used by the CLI and API
 
 ## Commands
 
 ```bash
-uv run multiagent-ai ingest examples/corpus
-uv run multiagent-ai query "How long do customers have to request a refund?"
-uv run multiagent-ai query "remote days" --section "Remote Work"
-uv run multiagent-ai eval examples/eval_set.json
-CHUNKER=fixed uv run multiagent-ai compare examples/chunker_bench examples/chunker_bench/eval.json
-uv run multiagent-ai stats
-uv run multiagent-ai reset
+uv run contextly ingest examples/corpus
+uv run contextly query "How long do customers have to request a refund?"
+uv run contextly query "remote days" --section "Remote Work"
+uv run contextly eval examples/eval_set.json
+CHUNKER=fixed uv run contextly compare examples/chunker_bench examples/chunker_bench/eval.json
+uv run contextly stats
+uv run contextly reset
 uv run pytest
 ```
 

@@ -1,4 +1,4 @@
-from multiagent_ai.ingestion.loaders import load_bytes
+from contextly.ingestion.loaders import load_bytes
 
 
 def _simple_pdf(lines: list[str]) -> bytes:
