@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from multiagent_ai.config import Settings
-from multiagent_ai.evaluation.compare import compare_chunkers
+from multiagent_ai.evaluation.compare import evaluate_chunker, record_chunker_result
 from multiagent_ai.indexing.filters import MetadataFilter, parse_filter_expression
 from multiagent_ai.rag import ProductionRAG
 
@@ -33,10 +33,21 @@ def main(argv: list[str] | None = None) -> None:
     evaluate = sub.add_parser("eval", help="Run questions from a JSON dataset and score them")
     evaluate.add_argument("dataset", type=Path)
 
-    compare = sub.add_parser("compare", help="Score each chunker on a corpus and an eval set")
+    compare = sub.add_parser(
+        "compare",
+        help="Score the active chunker and update the results ledger",
+    )
     compare.add_argument("path", type=Path)
     compare.add_argument("dataset", type=Path)
-    compare.add_argument("--chunker", action="append", dest="chunkers")
+    compare.add_argument(
+        "--chunker",
+        help="Overrides CHUNKER for this run. One strategy.",
+    )
+    compare.add_argument(
+        "--record",
+        type=Path,
+        help="Ledger file. Defaults to chunker_results.json beside the dataset.",
+    )
 
     sub.add_parser("stats", help="Show index size and ANN settings")
     sub.add_parser("reset", help="Delete the local Chroma directory")
@@ -58,8 +69,11 @@ def main(argv: list[str] | None = None) -> None:
         if not args.dataset.exists():
             parser.error(f"dataset not found: {args.dataset}")
         samples = json.loads(args.dataset.read_text(encoding="utf-8"))
-        rows = compare_chunkers(args.path, samples, settings, chunkers=args.chunkers)
-        print(json.dumps(rows, indent=2))
+        chunker = (args.chunker or settings.chunker).strip().lower()
+        row = evaluate_chunker(args.path, samples, settings, chunker)
+        record_path = args.record or args.dataset.parent / "chunker_results.json"
+        ledger = record_chunker_result(record_path, row)
+        print(json.dumps({"recorded": str(record_path), "results": ledger}, indent=2))
         return
 
     rag = ProductionRAG(settings)

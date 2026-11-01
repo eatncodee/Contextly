@@ -1,4 +1,5 @@
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -179,8 +180,20 @@ def test_parent_expansion_keeps_one_copy_of_the_parent():
     assert "rest of the parent" in expanded[0].text
 
 
-def test_compare_scores_each_builtin_chunker(tmp_path):
-    from multiagent_ai.evaluation.compare import compare_chunkers
+def test_bench_corpus_is_longer_than_one_fixed_window():
+    from multiagent_ai.ingestion.loaders import load_document
+
+    document = load_document(
+        Path("examples/chunker_bench/manual.md"),
+        source="manual.md",
+    )
+    chunks = FixedSizeChunker(800).chunk(document)
+    assert len(chunks) > 1
+    assert any(chunk.metadata["spans_sections"] is True for chunk in chunks)
+
+
+def test_compare_scores_only_the_named_chunker(tmp_path):
+    from multiagent_ai.evaluation.compare import evaluate_chunker, record_chunker_result
 
     corpus = tmp_path / "corpus"
     corpus.mkdir()
@@ -199,12 +212,17 @@ def test_compare_scores_each_builtin_chunker(tmp_path):
         chunker="section",
         query_rewrite="off",
     )
-    rows = compare_chunkers(corpus, samples, settings)
-    assert [row["chunker"] for row in rows] == list(BUILTIN_CHUNKERS)
-    section = next(row for row in rows if row["chunker"] == "section")
-    assert section["retrieval_hit_rate"] == 1.0
-    assert section["chunks_written"] >= 2
-    assert all(row["composite"] is not None for row in rows)
+    row = evaluate_chunker(corpus, samples, settings, "fixed")
+    assert row["chunker"] == "fixed"
+    assert row["composite"] is not None
+    ledger = tmp_path / "chunker_results.json"
+    recorded = record_chunker_result(ledger, row)
+    assert recorded[0]["composite_delta"] == 0.0
+    again = dict(row)
+    again["composite"] = 0.5
+    replaced = record_chunker_result(ledger, again)
+    assert len(replaced) == 1
+    assert replaced[0]["composite"] == 0.5
 
 
 def test_selecting_a_chunker_is_what_ingest_uses(tmp_path):

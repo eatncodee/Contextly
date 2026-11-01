@@ -141,10 +141,24 @@ characters. `section_titles` lists every heading the chunk touches, so a
 section filter still matches. Offsets for every strategy except `section`
 index the concatenated section bodies, not the raw file bytes.
 
-`multiagent-ai compare CORPUS DATASET` prints, for each strategy, the chunk
-count and the mean faithfulness, answer relevance, context precision, context
-recall, retrieval hit rate, and composite. Hit rate matches the expected
-section against `section_path` and `section_titles`.
+The chunker in use is `CHUNKER` in the environment (`.env`). `ingest --chunker`
+and `compare --chunker` override it for one command. Switching strategies is
+an environment change. The code default, when `CHUNKER` is unset, stays
+`section`.
+
+`multiagent-ai compare CORPUS DATASET` scores that one chunker. It writes
+`chunker_results.json` beside the dataset, replacing the row for the same
+name and leaving every other row. `composite_delta` is the difference from
+the `fixed` row after that row has been recorded. The printed metrics are
+chunk count and the mean faithfulness, answer relevance, context precision,
+context recall, retrieval hit rate, and composite. Hit rate matches the
+expected section against `section_path` and `section_titles`.
+
+`examples/chunker_bench` is the corpus for that comparison. Each section is
+long enough that an 800-character fixed window has to split, and two of those
+windows cross a heading. `examples/corpus` is shorter than one window, so it
+cannot separate the size-based strategies. The first ledger entry is `fixed`.
+The next method is a later run after `CHUNKER` is changed.
 
 ### Metadata on every chunk
 
@@ -364,4 +378,5 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 | 2026-10-31 | Empty index | `multiagent-ai reset` deletes the Chroma directory instead of leaving an empty collection inside the old files. No local Chroma directory was present in this workspace before that command existed. |
 | 2026-10-11 | Correctness pass | `AGENTS.md` required agents to follow scalar-only metadata, which would drop `section_titles`. That line is corrected. Numbered steps such as `1. Open the settings panel` were treated as headings and removed from the body; a numbered line is a heading only when a blank line follows it. Section filters are matched in lowercase. The blueprint claimed a cross-encoder that does not exist; that claim is removed. `serve` was opening a second Chroma client; it now reuses the one already created. `uv run pytest`: 14 passed. `--section "refund policy"` returns the Refund Policy chunk. |
 | 2026-10-31 | Architecture review | Mapped every module and wrote `docs/ARCHITECTURE.md`, `docs/CODE_MAP.md`, `docs/PRODUCTION_READINESS.md`, and `docs/ROADMAP.md`. No behavior changed. Three defects were reproduced against this tree and recorded: DOCX headings never reach the chunker, so every DOCX stores `section_title = "Document"`; `char_start`/`char_end` index a compacted body stream rather than the document text; and `reset()` leaves a live `ProductionRAG` with a null store, so a later `query` raises `AttributeError`. `uv run pytest`: 15 passed. |
-| 2026-11-01 | Chunker registry | Added `ChunkingStrategy` with `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, and `agentic`. Default stays `section`. Query rewrite is `off`, `heuristic`, or `gemini`. `compare` scores every strategy on a temporary index. Semantic breakpoints and the default agentic propositions use the local embedder and sentence splits, so the comparison runs with no API key. `uv run pytest`: 31 passed. `EMBEDDING_PROVIDER=local-hash multiagent-ai compare examples/corpus examples/eval_set.json` (two questions): `section`, `semantic`, and `agentic` composite 0.8471; `fixed`, `fixed-overlap`, `recursive`, and `parent-child` composite 0.6399. The handbook is shorter than 800 characters once headings are removed, so those four strategies each wrote one chunk and tied. Their context precision is 0 because one mixed chunk fails the precision threshold. Faithfulness, recall, and hit rate stayed 1.0 for every strategy. Answer relevance stays near 0.2 with the hashing embedder. |
+| 2026-11-01 | Chunker registry | Added `ChunkingStrategy` with `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, and `agentic`. Default stays `section`. Query rewrite is `off`, `heuristic`, or `gemini`. Semantic breakpoints and the default agentic propositions use the local embedder and sentence splits, so a run needs no API key. |
+| 2026-11-01 | One chunker per run | `compare` scores only the chunker named by `CHUNKER` or `--chunker` and upserts that row into `chunker_results.json`. `uv run pytest`: 32 passed. `EMBEDDING_PROVIDER=local-hash multiagent-ai compare examples/chunker_bench examples/chunker_bench/eval.json --chunker fixed` wrote 4 chunks over 4 questions: faithfulness 0.125, answer relevance 0.3477, context precision 0.25, context recall 0.0, retrieval hit rate 1.0, composite 0.3445. The next strategy is a later run after `CHUNKER` changes. |
