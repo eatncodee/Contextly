@@ -32,7 +32,10 @@ Use this when changing retrieval, filters, reranking, or the answer prompt.
    not as a Python loop after a full scan.
 3. Ask the index for `candidate_k` neighbors, then rerank down to `top_k`.
 4. If the answer can add a fact that is not in a retrieved chunk, stop and
-   tighten the prompt or the extractive fallback.
+   tighten the prompt or the extractive fallback. When the chunks do not
+   contain the answer, the reply is "No. The indexed documents do not contain
+   information about that." Attach a citation, including the passage, for
+   every chunk the answer uses. A refusal cites nothing.
 5. Cover the change with a query test in `tests/test_pipeline.py` or a rerank
    test in `tests/test_filters_and_rerank.py`.
 6. Run `uv run pytest`.

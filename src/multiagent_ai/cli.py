@@ -114,6 +114,7 @@ def main(argv: list[str] | None = None) -> None:
                     "generator": result.generator,
                     "rewrites": result.rewrites,
                     "filters": result.filters,
+                    "citations": [citation.as_dict() for citation in result.citations],
                     "chunks": [
                         {
                             "id": chunk.id,
@@ -149,6 +150,7 @@ def main(argv: list[str] | None = None) -> None:
                 {
                     "question": row["question"],
                     "answer": result.answer,
+                    "citations": [citation.as_dict() for citation in result.citations],
                     "faithfulness": report.faithfulness,
                     "answer_relevance": report.answer_relevance,
                     "context_precision": report.context_precision,
