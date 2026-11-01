@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brain</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Literata:opsz,wght@7..72,480;7..72,650&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M9.2 5.2a2.7 2.7 0 0 0-2.4 2.4 2.2 2.2 0 0 0-1.6 2.1c0 .6.2 1.1.6 1.4A2.3 2.3 0 0 0 4.6 13c0 1 .7 1.9 1.7 2.2v.4a2.3 2.3 0 0 0 2.3 2.3h.3A2.6 2.6 0 0 0 12 19.2a2.6 2.6 0 0 0 3.1-1.3h.3a2.3 2.3 0 0 0 2.3-2.3v-.4c1-.3 1.7-1.2 1.7-2.2a2.3 2.3 0 0 0-1.2-2c.4-.3.6-.8.6-1.4a2.2 2.2 0 0 0-1.6-2.1 2.7 2.7 0 0 0-2.4-2.4A2.8 2.8 0 0 0 12 4a2.8 2.8 0 0 0-2.8 1.2z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M12 8v9.2M9.6 10.2c.7.5 1.5.7 2.4.7s1.7-.2 2.4-.7M9.4 13.2H12M12 13.2h2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </span>
+        <div>
+          <strong>Brain to your docs</strong>
+          <small>Your assistant</small>
+        </div>
+      </div>
+      <button class="new-chat" id="new-chat" type="button">New chat</button>
+      <p class="side-label">Chats</p>
+      <nav class="history" id="history" aria-label="Chat history"></nav>
+      <section class="library" aria-label="Indexed documents">
+        <header>
+          <h2>Library</h2>
+          <span><span id="chunk-count">0 chunks</span> · <span id="provider">index</span></span>
+        </header>
+        <ul id="library"></ul>
+      </section>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+    <main>
+      <header class="topbar">
+        <button class="icon-btn menu-btn" id="menu" type="button" aria-label="Open chats">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+        <div class="wordmark">
+          <span class="mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M9.2 5.2a2.7 2.7 0 0 0-2.4 2.4 2.2 2.2 0 0 0-1.6 2.1c0 .6.2 1.1.6 1.4A2.3 2.3 0 0 0 4.6 13c0 1 .7 1.9 1.7 2.2v.4a2.3 2.3 0 0 0 2.3 2.3h.3A2.6 2.6 0 0 0 12 19.2a2.6 2.6 0 0 0 3.1-1.3h.3a2.3 2.3 0 0 0 2.3-2.3v-.4c1-.3 1.7-1.2 1.7-2.2a2.3 2.3 0 0 0-1.2-2c.4-.3.6-.8.6-1.4a2.2 2.2 0 0 0-1.6-2.1 2.7 2.7 0 0 0-2.4-2.4A2.8 2.8 0 0 0 12 4a2.8 2.8 0 0 0-2.8 1.2z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M12 8v9.2M9.6 10.2c.7.5 1.5.7 2.4.7s1.7-.2 2.4-.7M9.4 13.2H12M12 13.2h2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          </span>
+          <div>
+            <h1>Brain</h1>
+            <p id="chat-title">New chat</p>
+          </div>
+        </div>
+        <button class="add-docs" id="add-docs" type="button">Add docs</button>
+      </header>
+      <div class="thread" id="thread"></div>
+      <form class="composer" id="composer">
+        <button class="icon-btn attach" id="attach" type="button" aria-label="Upload documents">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 15.5V17a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+        <textarea id="question" rows="1" placeholder="Ask about your documents" maxlength="4000"></textarea>
+        <button class="send" id="send" type="submit">Send</button>
+      </form>
+    </main>
+  </div>
+
+  <dialog id="upload-dialog">
+    <form method="dialog" class="upload-card" id="upload-form">
+      <header>
+        <div>
+          <p class="eyebrow">Ingestion</p>
+          <h2>Add docs</h2>
+        </div>
+        <button class="icon-btn" type="submit" value="cancel" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+      </header>
+      <label class="drop" id="drop">
+        <input id="file-input" type="file" multiple accept=".pdf,.txt,.md,.markdown,.docx,application/pdf,text/plain">
+        <strong>Drop PDF, text, Markdown, or DOCX</strong>
+        <span>or click to choose files. Each file is chunked and written into the index.</span>
+      </label>
+      <ul class="upload-log" id="upload-log"></ul>
+      <footer>
+        <button class="ghost" type="submit" value="cancel">Close</button>
+        <button class="add-docs" id="upload-go" type="button" disabled>Upload</button>
+      </footer>
+    </form>
+  </dialog>
+  <script src="/static/app.js"></script>
+</body>
+</html>

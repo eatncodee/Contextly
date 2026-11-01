@@ -63,6 +63,15 @@ def test_ingest_search_filter_and_eval(tmp_path: Path):
     assert "30 days" in result.answer
     assert "Core hours" not in result.answer
     assert result.generator == "extractive"
+    assert result.citations
+    assert result.citations[0].source.endswith("handbook.md")
+    assert "Refund Policy" in result.citations[0].section_path
+    assert "30 days" in result.citations[0].text
+    assert result.citations[0].label in result.answer
+
+    missing = rag.query("What is the office coffee brand?")
+    assert missing.answer == "No. The indexed documents do not contain information about that."
+    assert missing.citations == []
 
     filtered = rag.query(
         "How long do customers have to request a refund?",
@@ -151,6 +160,15 @@ def test_http_ingest_and_query(tmp_path: Path):
     payload = answer.json()
     assert "30 days" in payload["answer"]
     assert payload["chunks"][0]["metadata"]["source"] == "handbook.md"
+    assert payload["citations"]
+    assert payload["citations"][0]["source"] == "handbook.md"
+    assert "30 days" in payload["citations"][0]["text"]
+
+    unknown = client.post("/query", json={"question": "What is the office coffee brand?"})
+    assert unknown.status_code == 200
+    refused = unknown.json()
+    assert refused["answer"].startswith("No.")
+    assert refused["citations"] == []
 
     health = client.get("/health")
     assert health.json()["embedding_provider"] == "local-hash"
@@ -160,3 +178,12 @@ def test_http_ingest_and_query(tmp_path: Path):
         files={"file": ("notes.csv", b"a,b", "text/csv")},
     )
     assert missing.status_code == 400
+
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Add docs" in page.text
+
+    listed = client.get("/documents")
+    assert listed.status_code == 200
+    sources = [row["source"] for row in listed.json()["documents"]]
+    assert "handbook.md" in sources

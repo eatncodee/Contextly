@@ -6,12 +6,16 @@ import tempfile
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from multiagent_ai.config import Settings
 from multiagent_ai.indexing.filters import MetadataFilter
 from multiagent_ai.ingestion.loaders import UnsupportedFileType
 from multiagent_ai.rag import ProductionRAG
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
 
 
 class QueryRequest(BaseModel):
@@ -47,6 +51,14 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "chunks": rag.store.count(),
             "embedding_provider": rag.embedder.name,
         }
+
+    @app.get("/documents")
+    def documents() -> dict:
+        return {"documents": rag.store.list_sources(), "chunks": rag.store.count()}
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(WEB_DIR / "index.html")
 
     @app.post("/ingest")
     async def ingest(file: UploadFile = File(...)) -> dict:
@@ -88,6 +100,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "generator": result.generator,
             "rewrites": result.rewrites,
             "filters": result.filters,
+            "citations": [citation.as_dict() for citation in result.citations],
             "chunks": [
                 {
                     "id": chunk.id,
@@ -119,6 +132,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         )
         return {
             "answer": result.answer,
+            "citations": [citation.as_dict() for citation in result.citations],
             "faithfulness": report.faithfulness,
             "answer_relevance": report.answer_relevance,
             "context_precision": report.context_precision,
@@ -133,4 +147,5 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         rag.store.delete_source(source)
         return {"message": f"Deleted chunks for {source}", "count": rag.store.count()}
 
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app

@@ -42,9 +42,15 @@ uv run multiagent-ai stats
 uv run multiagent-ai serve
 ```
 
+Open `http://127.0.0.1:8000` for the chat page. **Add docs** (header or the
+upload button beside the message box) sends PDF, DOCX, TXT, or Markdown to
+`POST /ingest`. Questions go to `POST /query`. Past chats stay in the browser.
+The sidebar library lists what is in the index.
+
 `POST /ingest` accepts a file. `POST /query` accepts `question` plus optional
 `source`, `file_type`, `section`, `section_level_max`, `page_min`, and
-`page_max`. `POST /evaluate` runs the same query and returns the rubric.
+`page_max`. `GET /documents` lists indexed sources. `POST /evaluate` runs the
+same query and returns the rubric.
 
 ## Index
 

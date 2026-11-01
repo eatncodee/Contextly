@@ -27,6 +27,11 @@ or scoring path.
 - The default reranker is the hybrid of semantic similarity, BM25, and section
   title overlap, followed by a diversity pass. Do not skip it in the query path.
 - Answers cite retrieved chunks or say the information is not in the index.
+  Every RAG call attaches a citation for each chunk that was retrieved and
+  used. A citation names the source, section path, and chunk index, and
+  includes the passage so the reader can check it. If the indexed documents
+  do not contain the answer, say so. Do not guess, fill gaps, or use outside
+  knowledge. Say no when the information is not there.
   The extractive generator is the offline path. Gemini is used when
   `GEMINI_API_KEY` (or the voice assistant's `key`) is set.
 - The heuristic evaluator must keep working with no API key.
@@ -64,4 +69,13 @@ prompt. Leave STT, TTS, VAD, and the WebSocket duplex loop in that project.
 Do not restore fixed-size chunking or a search function that drops metadata.
 
 ## Additions
+
+- Every RAG answer carries `citations` for the chunks that were retrieved and
+  used to write it. Each citation includes the source, section, chunk index,
+  and the passage text. The chat page lists those sources behind a control
+  the reader can open. A refusal has an empty citation list.
+- If the documents do not contain the answer, the generator must say no. The
+  required sentence is: "No. The indexed documents do not contain information
+  about that." Do not invent a fact, infer one, or answer from outside
+  knowledge. The Gemini system prompt uses that same rule.
 

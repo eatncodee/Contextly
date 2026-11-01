@@ -83,6 +83,11 @@ A CLI (`ingest`, `query`, `eval`, `compare`, `stats`, `serve`) and a small FastA
 call the same object. `compare` rebuilds a temporary index per chunker and
 prints mean heuristic scores. It does not write the caller's collection.
 
+`multiagent-ai serve` also serves a dark chat page at `/`. The page posts files
+to `POST /ingest` and questions to `POST /query`. `GET /documents` lists indexed
+sources and chunk counts. Chat transcripts stay in the browser; the index only
+stores document chunks.
+
 ## Phase 1 — ingestion
 
 ### Loading
@@ -272,13 +277,27 @@ The hybrid reranker is the only reranker. There is no cross-encoder.
 
 The production generator calls Gemini (`gemini-2.5-flash` by default) through
 the OpenAI-compatible endpoint, matching the voice assistant's chat client.
-The prompt requires the model to use only the retrieved chunks, cite
-`[source | section_path | chunk_index]`, and say when the context is not
-enough.
+The system prompt requires the model to use only the retrieved chunks and to
+cite each claim as `[source | section_path | chunk_index]`. When the chunks
+do not contain the answer, the model must not guess or use outside knowledge.
+It must say no, with exactly: "No. The indexed documents do not contain
+information about that."
+
+Every RAG call returns `citations` for the chunks that were retrieved and
+used. Each citation stores the chunk id, the same label, source, section
+path, section title, chunk index, page range, scores, and the passage text.
+The chat page hides those passages behind a Sources control. A refusal
+returns an empty citation list. The CLI `query` and `eval` commands and
+`POST /query` and `POST /evaluate` all include the list.
 
 When no API key is configured, the extractive generator returns the
 highest-overlap sentences from the reranked chunks and attaches the same
-citation form. It does not invent text. Tests and local demos use this path.
+citation form, plus a structured citation for each quoted chunk. If no
+sentence covers the question, it returns the same refusal and no citations.
+It does not invent text. Tests and local demos use this path. A Gemini reply
+that refuses is normalized to that same sentence and drops its citations. A
+Gemini reply that answers without naming a chunk still cites every chunk
+that was sent as context, so the reader can check the source.
 
 ### Evaluator
 
@@ -308,6 +327,7 @@ src/multiagent_ai/
   rag.py               ProductionRAG facade
   cli.py               ingest, query, eval, stats, serve
   api.py               HTTP wrapper around the facade
+  web/                 chat page served at `/` by `serve`
   ingestion/           loaders, section chunker, strategy registry, ingest pipeline
   indexing/            embeddings, metadata filters, Chroma ANN store
   generation/          rewrite, reranker, generators, query pipeline
@@ -365,3 +385,5 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 | 2026-10-11 | Correctness pass | `AGENTS.md` required agents to follow scalar-only metadata, which would drop `section_titles`. That line is corrected. Numbered steps such as `1. Open the settings panel` were treated as headings and removed from the body; a numbered line is a heading only when a blank line follows it. Section filters are matched in lowercase. The blueprint claimed a cross-encoder that does not exist; that claim is removed. `serve` was opening a second Chroma client; it now reuses the one already created. `uv run pytest`: 14 passed. `--section "refund policy"` returns the Refund Policy chunk. |
 | 2026-10-31 | Architecture review | Mapped every module and wrote `docs/ARCHITECTURE.md`, `docs/CODE_MAP.md`, `docs/PRODUCTION_READINESS.md`, and `docs/ROADMAP.md`. No behavior changed. Three defects were reproduced against this tree and recorded: DOCX headings never reach the chunker, so every DOCX stores `section_title = "Document"`; `char_start`/`char_end` index a compacted body stream rather than the document text; and `reset()` leaves a live `ProductionRAG` with a null store, so a later `query` raises `AttributeError`. `uv run pytest`: 15 passed. |
 | 2026-11-01 | Chunker registry | Added `ChunkingStrategy` with `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, and `agentic`. Default stays `section`. Query rewrite is `off`, `heuristic`, or `gemini`. `compare` scores every strategy on a temporary index. Semantic breakpoints and the default agentic propositions use the local embedder and sentence splits, so the comparison runs with no API key. `uv run pytest`: 31 passed. `EMBEDDING_PROVIDER=local-hash multiagent-ai compare examples/corpus examples/eval_set.json` (two questions): `section`, `semantic`, and `agentic` composite 0.8471; `fixed`, `fixed-overlap`, `recursive`, and `parent-child` composite 0.6399. The handbook is shorter than 800 characters once headings are removed, so those four strategies each wrote one chunk and tied. Their context precision is 0 because one mixed chunk fails the precision threshold. Faithfulness, recall, and hit rate stayed 1.0 for every strategy. Answer relevance stays near 0.2 with the hashing embedder. |
+| 2026-11-01 | Chat page | `serve` returns a dark chat UI at `/`. Uploads of PDF, DOCX, TXT, and Markdown go through the existing ingest route. The sidebar keeps chat history in `localStorage`. `GET /documents` groups chunks by source. |
+| 2026-11-01 | Citations and refusal | Each RAG answer now includes `citations` for chunks that were used, with the passage a reader can open. The Gemini system prompt and the extractive path both say "No. The indexed documents do not contain information about that." when the documents do not contain the answer, and that reply cites nothing. |

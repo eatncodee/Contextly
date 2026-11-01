@@ -9,7 +9,7 @@ from multiagent_ai.generation.reranker import HybridReranker
 from multiagent_ai.generation.rewrite import QueryRewriter
 from multiagent_ai.indexing.filters import MetadataFilter
 from multiagent_ai.indexing.store import VectorStore
-from multiagent_ai.models import GenerationResult, RetrievedChunk
+from multiagent_ai.models import Citation, GenerationResult, RetrievedChunk
 
 
 def answer_question(
@@ -28,14 +28,21 @@ def answer_question(
         variants = [question]
     hits = _search_variants(store, variants, filters, candidate_k)
     ranked = expand_parents(reranker.rerank(question, hits, top_k=top_k))
-    answer = generator.generate(question, ranked)
+    generated = generator.generate(question, ranked)
+    by_id = {chunk.id: chunk for chunk in ranked}
+    citations = [
+        Citation.from_chunk(by_id[chunk_id])
+        for chunk_id in generated.used_ids
+        if chunk_id in by_id
+    ]
     return GenerationResult(
         question=question,
-        answer=answer,
+        answer=generated.text,
         chunks=ranked,
         filters=filters.as_dict(),
         generator=generator.name,
         rewrites=variants,
+        citations=citations,
     )
 
 

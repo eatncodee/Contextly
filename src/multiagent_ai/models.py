@@ -48,6 +48,55 @@ class RetrievedChunk:
 
 
 @dataclass
+class Citation:
+    """Proof for one chunk that a RAG answer actually used."""
+
+    chunk_id: str
+    label: str
+    source: str
+    section_path: str
+    section_title: str
+    chunk_index: int
+    page_start: int
+    page_end: int
+    text: str
+    score: float
+    rerank_score: float | None = None
+
+    @classmethod
+    def from_chunk(cls, chunk: RetrievedChunk) -> Citation:
+        meta = chunk.metadata
+        return cls(
+            chunk_id=chunk.id,
+            label=chunk.citation,
+            source=str(meta.get("source", "")),
+            section_path=str(meta.get("section_path", "")),
+            section_title=str(meta.get("section_title", "")),
+            chunk_index=_as_int(meta.get("chunk_index")),
+            page_start=_as_int(meta.get("page_start")),
+            page_end=_as_int(meta.get("page_end")),
+            text=_passage(chunk.text),
+            score=chunk.score,
+            rerank_score=chunk.rerank_score,
+        )
+
+    def as_dict(self) -> dict[str, str | int | float | None]:
+        return {
+            "chunk_id": self.chunk_id,
+            "label": self.label,
+            "source": self.source,
+            "section_path": self.section_path,
+            "section_title": self.section_title,
+            "chunk_index": self.chunk_index,
+            "page_start": self.page_start,
+            "page_end": self.page_end,
+            "text": self.text,
+            "score": self.score,
+            "rerank_score": self.rerank_score,
+        }
+
+
+@dataclass
 class IngestReport:
     sources: list[str]
     chunks_written: int
@@ -63,6 +112,24 @@ class GenerationResult:
     filters: dict[str, str | int | float | bool | list[str]]
     generator: str
     rewrites: list[str] = field(default_factory=list)
+    citations: list[Citation] = field(default_factory=list)
+
+
+def _as_int(value: object) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    text = str(value).strip()
+    return int(text) if text.isdigit() else 0
+
+
+def _passage(text: str) -> str:
+    if text.startswith("[") and "]\n" in text[:300]:
+        return text.split("]\n", 1)[1]
+    return text
 
 
 @dataclass

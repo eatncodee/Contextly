@@ -77,6 +77,32 @@ class VectorStore:
     def count(self) -> int:
         return int(self.collection.count())
 
+    def list_sources(self) -> list[dict[str, str | int]]:
+        """Group stored chunks by source file. Used by the chat UI library."""
+        if self.count() == 0:
+            return []
+        result = self.collection.get(include=["metadatas"])
+        grouped: dict[str, dict[str, str | int]] = {}
+        for meta in result.get("metadatas") or []:
+            if not meta:
+                continue
+            source = str(meta.get("source") or "unknown")
+            row = grouped.get(source)
+            if row is None:
+                row = {
+                    "source": source,
+                    "file_type": str(meta.get("file_type") or ""),
+                    "chunks": 0,
+                    "ingested_at": str(meta.get("ingested_at") or ""),
+                }
+                grouped[source] = row
+            row["chunks"] = int(row["chunks"]) + 1
+            ingested = str(meta.get("ingested_at") or "")
+            if ingested >= str(row["ingested_at"]):
+                row["ingested_at"] = ingested
+                row["file_type"] = str(meta.get("file_type") or row["file_type"])
+        return sorted(grouped.values(), key=lambda item: str(item["source"]))
+
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         if len(chunks) != len(embeddings):
             raise ValueError("chunks and embeddings must be the same length")
