@@ -51,7 +51,7 @@ uv run multiagent-ai ingest examples/corpus
 uv run multiagent-ai query "How long do customers have to request a refund?"
 uv run multiagent-ai query "remote days" --section "Remote Work"
 uv run multiagent-ai eval examples/eval_set.json
-uv run multiagent-ai compare examples/corpus examples/eval_set.json
+CHUNKER=fixed uv run multiagent-ai compare examples/chunker_bench examples/chunker_bench/eval.json
 uv run multiagent-ai stats
 uv run multiagent-ai reset
 uv run pytest
