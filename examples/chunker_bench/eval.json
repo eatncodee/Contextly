@@ -1,0 +1,22 @@
+[
+  {
+    "question": "How long do customers have to request a refund?",
+    "ground_truth": "Customers may request a refund within 30 days of purchase.",
+    "relevant_section": "Refund Policy"
+  },
+  {
+    "question": "How many days a week can employees work remotely?",
+    "ground_truth": "Employees may work remotely up to three days per week.",
+    "relevant_section": "Remote Work"
+  },
+  {
+    "question": "How many business days before departure is manager approval required for international travel?",
+    "ground_truth": "International travel requires manager approval five business days before departure.",
+    "relevant_section": "Travel"
+  },
+  {
+    "question": "How much is the home office stipend each year?",
+    "ground_truth": "The home office stipend is 500 dollars each year.",
+    "relevant_section": "Equipment"
+  }
+]

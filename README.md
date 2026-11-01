@@ -32,15 +32,18 @@ weaker than Gemini. The collection records which embedder built it.
 
 ```bash
 uv run multiagent-ai ingest examples/corpus
-uv run multiagent-ai ingest examples/corpus --chunker recursive
 uv run multiagent-ai query "How long do customers have to request a refund?"
 uv run multiagent-ai query "remote days" --section "Remote Work"
 uv run multiagent-ai query "refund and remote days" --rewrite heuristic
 uv run multiagent-ai eval examples/eval_set.json
-uv run multiagent-ai compare examples/corpus examples/eval_set.json
+CHUNKER=fixed uv run multiagent-ai compare examples/chunker_bench examples/chunker_bench/eval.json
 uv run multiagent-ai stats
 uv run multiagent-ai serve
 ```
+
+`CHUNKER` in `.env` selects the one active chunker. `compare` scores that
+chunker and updates `chunker_results.json` beside the dataset. Change
+`CHUNKER` and run the same command to score the next one.
 
 `POST /ingest` accepts a file. `POST /query` accepts `question` plus optional
 `source`, `file_type`, `section`, `section_level_max`, `page_min`, and

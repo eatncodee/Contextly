@@ -1,0 +1,14 @@
+[
+  {
+    "chunker": "fixed",
+    "chunks_written": 4,
+    "questions": 4,
+    "faithfulness": 0.125,
+    "answer_relevance": 0.3477,
+    "context_precision": 0.25,
+    "context_recall": 0.0,
+    "retrieval_hit_rate": 1.0,
+    "composite": 0.3445,
+    "composite_delta": 0.0
+  }
+]
