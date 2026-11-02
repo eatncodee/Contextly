@@ -72,7 +72,7 @@ files (pdf, docx, txt, md)
   evaluator (faithfulness, relevance, context precision/recall, hit rate)
 ```
 
-Public entry point: `ProductionRAG` in `src/contextly/rag.py`.
+Public entry point: `ProductionRAG` in `src/contextly/app.py`. The CLI and the HTTP API live under `interfaces/` and call that object only.
 
 - `ingest(path)` runs phase 1.
 - `query(question, filters)` runs phase 2.
@@ -347,39 +347,52 @@ not silently become a high score.
 
 ## Package layout
 
+Dependency direction is downward. A package does not import the packages above it.
+
+```
+interfaces/     CLI, HTTP, chat page. Call ProductionRAG only.
+    |
+app.py          Composition root. Wires the three phases.
+    |
+ingestion/      Files become chunks, then embeddings are written.
+generation/     A question becomes a cited answer.
+evaluation/     Score an answer. compare is a harness, not a metric.
+    |
+indexing/       Embeddings, filters, and the Chroma or pgvector adapter.
+    |
+domain.py       Records: documents, chunks, hits, answers, eval samples.
+text.py         Token, sentence, and JSON helpers. No I/O.
+config.py       Environment and index settings.
+```
+
 ```
 src/contextly/
+  domain.py            records only
+  text.py              shared text helpers
   config.py            environment and index settings
-  models.py            documents, chunks, hits, answers, eval samples
-  rag.py               ProductionRAG facade
-  cli.py               ingest, query, eval, stats, serve
-  api.py               HTTP wrapper around the facade
-  web/                 chat page served at `/` by `serve`
+  app.py               ProductionRAG
+  interfaces/          cli.py, api.py, web/
   ingestion/           loaders, section chunker, strategy registry, ingest pipeline
-  indexing/            embeddings, metadata filters, Chroma and pgvector ANN stores
+  indexing/            embeddings, filters, base port, chroma.py, pgvector.py
   generation/          rewrite, reranker, generators, query pipeline
-  evaluation/          heuristic evaluator, strategy comparison, optional LLM judge
+  evaluation/          heuristic evaluator, compare harness, optional LLM judge
+tests/                 one directory per package, plus test_config.py
 docs/BLUEPRINT.md      this file
 AGENTS.md              instructions for an agent working in this repo
 SKILLS.md              ingest, generate, and evaluate skills
 ```
 
-## Further reading
+Tests follow the same split. A loader test does not open the index. A filter
+test does not rerank. `tests/app/test_service.py` is the place that runs
+ingest, query, and evaluate together.
 
-`docs/` also holds a descriptive map of the code as built, kept separate from
-this normative record:
+## Known defects
 
-- `docs/ARCHITECTURE.md` — component, sequence, and state diagrams.
-- `docs/CODE_MAP.md` — file-by-file symbol inventory and test coverage gaps.
-- `docs/PRODUCTION_READINESS.md` — gap analysis against production practice,
-  with severity, evidence, and a fix per finding.
-- `docs/ROADMAP.md` — what to build next, in dependency order.
-
-Where those documents disagree with this file, this file is the intent and the
-disagreement is a bug in one of them. Two such disagreements are open: the
-`char_start`/`char_end` description under "Metadata on every chunk" does not
-match the implementation, and DOCX documents do not currently recover their
-headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
+The `char_start`/`char_end` description under "Metadata on every chunk" does
+not match the implementation: those offsets index a compacted body stream
+rather than the raw file bytes. DOCX documents do not recover their headings,
+so a DOCX currently stores `section_title = "Document"` unless the paragraph
+text itself contains a heading the chunker can see.
 
 ## Decisions
 
@@ -420,3 +433,4 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 | 2026-11-01 | Answer tone | The Gemini system prompt now asks for a crisp answer that leads with the result, and an explanation only when the question asks for depth. |
 | 2026-11-01 | Rename | The package, CLI, and docs use the name Contextly. The import package is `contextly` and the command is `contextly`. |
 | 2026-11-03 | pgvector | `DATABASE_URL` selects a pgvector HNSW collection. With no URL, ingest, query, and eval stay on Chroma. `Settings.from_env` uses the `fixed` chunker when `CHUNKER` is unset. |
+| 2026-11-03 | Package layers | Records, text helpers, the index port, the two phases, the composition root, and the CLI/HTTP live in separate modules. Tests sit on the same boundaries. |

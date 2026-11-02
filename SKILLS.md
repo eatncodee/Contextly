@@ -15,9 +15,9 @@ metadata written to the index.
    in `ingestion/strategies.py`,
    registered with `register_chunker`. They may cross headings and still fill
    every metadata field.
-4. Put every field from the blueprint on `Chunk.metadata`. Scalars only, except `section_titles`.
+4. Put every field from the blueprint on `Chunk.metadata` in `domain.py`. Scalars only, except `section_titles`.
 5. Embed `Chunk.text` (the text with the `[section path]` prefix) and upsert
-   through `VectorStore`. Delete the previous rows for that `source` first.
+   through the `VectorIndex` from `open_store`. Delete the previous rows for that `source` first.
 6. Add a fixture under `tests/` that proves the new boundary or field.
 7. Run `uv run pytest`.
 
@@ -37,8 +37,9 @@ Use this when changing retrieval, filters, reranking, or the answer prompt.
    contain the answer, the reply is "No. The indexed documents do not contain
    information about that." Attach a citation, including the passage, for
    every chunk the answer uses. A refusal cites nothing.
-5. Cover the change with a query test in `tests/test_pipeline.py` or a rerank
-   test in `tests/test_filters_and_rerank.py`.
+5. Cover the change with a query test in `tests/app/test_service.py` or a rerank
+   test in `tests/generation/test_reranker.py`. Filter changes belong in
+   `tests/indexing/test_filters.py`.
 6. Run `uv run pytest`.
 
 ## rag-evaluate

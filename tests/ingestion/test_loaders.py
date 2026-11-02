@@ -1,4 +1,11 @@
-from contextly.ingestion.loaders import load_bytes
+"""Loaders return pages. They do not chunk, embed, or write the index."""
+
+from pathlib import Path
+
+import pytest
+from docx import Document
+
+from contextly.ingestion.loaders import UnsupportedFileType, load_bytes, load_document
 
 
 def _simple_pdf(lines: list[str]) -> bytes:
@@ -47,3 +54,20 @@ def test_pdf_loader_keeps_page_text():
     assert document.file_type == "pdf"
     assert document.pages[0].number == 1
     assert "30 days" in document.pages[0].text
+
+
+def test_docx_loader_keeps_paragraph_text(tmp_path: Path):
+    path = tmp_path / "notes.docx"
+    document = Document()
+    document.add_heading("Refund Policy", level=1)
+    document.add_paragraph("Customers may request a refund within 30 days.")
+    document.save(path)
+    loaded = load_document(path)
+    assert loaded.file_type == "docx"
+    assert loaded.pages[0].number == 1
+    assert "30 days" in loaded.text
+
+
+def test_unknown_suffix_is_rejected():
+    with pytest.raises(UnsupportedFileType):
+        load_bytes("notes.csv", b"a,b")

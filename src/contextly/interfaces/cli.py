@@ -10,7 +10,7 @@ from pathlib import Path
 from contextly.config import Settings
 from contextly.evaluation.compare import evaluate_chunker, record_chunker_result
 from contextly.indexing.filters import MetadataFilter, parse_filter_expression
-from contextly.rag import ProductionRAG
+from contextly.app import ProductionRAG
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -185,7 +185,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "serve":
         import uvicorn
 
-        from contextly.api import create_app
+        from contextly.interfaces.api import create_app
 
         uvicorn.run(create_app(rag=rag), host=args.host, port=args.port)
 

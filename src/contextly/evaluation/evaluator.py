@@ -12,8 +12,8 @@ from __future__ import annotations
 import json
 
 from contextly.indexing.embeddings import Embedder
-from contextly.models import EvalReport, EvalSample
-from contextly.textutil import cosine, sentences, token_overlap
+from contextly.domain import EvalReport, EvalSample
+from contextly.text import cosine, sentences, token_overlap
 
 
 class HeuristicEvaluator:

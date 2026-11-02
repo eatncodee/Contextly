@@ -1,9 +1,9 @@
-from contextly.generation.reranker import HybridReranker
+"""Filters become a store predicate. They are not applied after a full scan."""
+
 from contextly.indexing.filters import MetadataFilter, parse_filter_expression
-from contextly.models import RetrievedChunk
 
 
-def test_filter_where_clause_combines_with_and():
+def test_chroma_where_clause_combines_with_and():
     where = MetadataFilter(
         source=["handbook.md", "policy.pdf"],
         file_type="md",
@@ -21,7 +21,7 @@ def test_filter_where_clause_combines_with_and():
     assert MetadataFilter().to_where() is None
 
 
-def test_filter_sql_matches_the_where_clause():
+def test_pgvector_sql_uses_the_same_fields():
     clause, params = MetadataFilter(
         source=["handbook.md", "policy.pdf"],
         file_type="md",
@@ -41,29 +41,8 @@ def test_filter_sql_matches_the_where_clause():
     assert MetadataFilter().to_sql() == ("", [])
 
 
-def test_parse_filter_expression():
+def test_parse_filter_expression_reads_single_tokens():
     parsed = parse_filter_expression("source:handbook.md section:Refund file_type:md")
     assert parsed.source == "handbook.md"
     assert parsed.section == "Refund"
     assert parsed.file_type == "md"
-
-
-def test_reranker_prefers_lexical_match_when_semantic_scores_tie():
-    hits = [
-        RetrievedChunk(
-            id="remote",
-            text="[Remote Work]\nEmployees may work remotely three days a week.",
-            metadata={"section_title": "Remote Work"},
-            score=0.5,
-        ),
-        RetrievedChunk(
-            id="refund",
-            text="[Refund Policy]\nCustomers may request a refund within 30 days.",
-            metadata={"section_title": "Refund Policy"},
-            score=0.5,
-        ),
-    ]
-    ranked = HybridReranker().rerank("refund within 30 days", hits, top_k=2)
-    assert ranked[0].id == "refund"
-    if len(ranked) > 1:
-        assert ranked[0].rerank_score > ranked[1].rerank_score

@@ -7,13 +7,13 @@ from pathlib import Path
 from contextly.ingestion.loaders import load_document, load_path
 from contextly.ingestion.strategies import ChunkingStrategy, SectionAwareChunker
 from contextly.indexing.embeddings import Embedder
-from contextly.indexing.store import VectorStore
-from contextly.models import IngestReport
+from contextly.indexing.base import VectorIndex
+from contextly.domain import IngestReport
 
 
 def ingest_path(
     path: Path,
-    store: VectorStore,
+    store: VectorIndex,
     embedder: Embedder,
     chunk_size: int,
     chunk_overlap: int,

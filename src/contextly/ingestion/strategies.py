@@ -7,7 +7,6 @@ and `section_titles` lists every heading the chunk touches.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,8 +21,8 @@ from contextly.ingestion.chunker import (
     parse_sections,
     section_keys,
 )
-from contextly.models import Chunk, LoadedDocument
-from contextly.textutil import cosine, sentences, sha256_text
+from contextly.domain import Chunk, LoadedDocument
+from contextly.text import cosine, json_strings, sentences, sha256_text
 
 _SENTENCE_SPAN = re.compile(r".+?(?:[.!?](?=\s+[A-Z0-9]|$)|\Z)", re.DOTALL)
 _SEPARATORS = ("\n\n", "\n", ". ", " ", "")
@@ -395,7 +394,7 @@ class _GeminiFacts:
 
 
 def parse_facts(raw: str) -> list[str]:
-    return _json_strings(raw, "facts")
+    return json_strings(raw, "facts")
 
 
 def recursive_spans(text: str, size: int, overlap: int) -> list[tuple[str, int, int]]:
@@ -662,21 +661,6 @@ def _check_window(size: int, overlap: int) -> None:
         raise ValueError("chunk_size must be positive")
     if overlap < 0 or overlap >= size:
         raise ValueError("chunk_overlap must be >= 0 and smaller than chunk_size")
-
-
-def _json_strings(raw: str, key: str) -> list[str]:
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end <= start:
-        return []
-    try:
-        payload = json.loads(raw[start : end + 1])
-    except json.JSONDecodeError:
-        return []
-    values = payload.get(key, [])
-    if not isinstance(values, list):
-        return []
-    return [item.strip() for item in values if isinstance(item, str) and item.strip()]
 
 
 def _fixed(settings: Settings, embedder: Embedder) -> ChunkingStrategy:

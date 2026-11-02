@@ -1,4 +1,8 @@
-"""Data records passed between ingestion, retrieval, and evaluation."""
+"""Records passed between ingestion, retrieval, and evaluation.
+
+These are the nouns of the system. This module does not load files, embed
+text, or query an index.
+"""
 
 from __future__ import annotations
 

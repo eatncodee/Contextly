@@ -17,6 +17,10 @@ file loading. Section-aware chunking, metadata filters, the ANN configuration,
 the reranker, and the evaluator are new. Design notes and the running log live
 in `docs/BLUEPRINT.md`. Agent workflows live in `AGENTS.md` and `SKILLS.md`.
 
+The code is split by job: `domain` holds records, `ingestion` turns files
+into chunks, `indexing` stores vectors, `generation` writes the answer,
+`evaluation` scores it, and `app.py` is the object the CLI and HTTP API call.
+
 ## Setup
 
 ```bash

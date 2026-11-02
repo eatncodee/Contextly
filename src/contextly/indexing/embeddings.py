@@ -12,7 +12,7 @@ import math
 from typing import Protocol
 
 from contextly.config import Settings
-from contextly.textutil import tokenize
+from contextly.text import tokenize
 
 
 class Embedder(Protocol):

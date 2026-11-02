@@ -17,8 +17,8 @@ from pathlib import Path
 from contextly.config import Settings
 from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.strategies import BUILTIN_CHUNKERS
-from contextly.models import EvalReport
-from contextly.rag import ProductionRAG
+from contextly.domain import EvalReport
+from contextly.app import ProductionRAG
 
 
 def evaluate_chunker(

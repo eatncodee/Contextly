@@ -8,16 +8,13 @@ from pathlib import Path
 import chromadb
 
 from contextly.config import Settings
+from contextly.domain import Chunk, RetrievedChunk
+from contextly.indexing.base import IndexMismatch
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.models import Chunk, RetrievedChunk
 
 
-class IndexMismatch(RuntimeError):
-    pass
-
-
-class VectorStore:
+class ChromaStore:
     def __init__(self, settings: Settings, embedder: Embedder) -> None:
         self.settings = settings
         self.embedder = embedder
@@ -166,15 +163,6 @@ class VectorStore:
                 )
             )
         return hits
-
-
-def open_store(settings: Settings, embedder: Embedder):
-    """Open pgvector when `DATABASE_URL` is set, otherwise the local Chroma index."""
-    if settings.resolved_vector_store() == "pgvector":
-        from contextly.indexing.pgvector_store import PgVectorStore
-
-        return PgVectorStore(settings, embedder)
-    return VectorStore(settings, embedder)
 
 
 def _release_chroma_clients() -> None:

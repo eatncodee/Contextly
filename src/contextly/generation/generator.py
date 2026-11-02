@@ -11,8 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from contextly.config import Settings
-from contextly.models import RetrievedChunk
-from contextly.textutil import query_coverage, sentences
+from contextly.domain import RetrievedChunk
+from contextly.text import query_coverage, sentences
 
 NO_INFORMATION = "No. The indexed documents do not contain information about that."
 

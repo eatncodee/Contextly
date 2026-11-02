@@ -43,11 +43,18 @@ or scoring path.
 
 ## Layout
 
-- `src/contextly/ingestion/` phase 1 loading and section-aware chunking
-- `src/contextly/indexing/` embeddings, filters, Chroma and pgvector HNSW stores
-- `src/contextly/generation/` rerank, grounded generation, query pipeline
-- `src/contextly/evaluation/` heuristic evaluator and optional LLM judge
-- `src/contextly/rag.py` the `ProductionRAG` facade used by the CLI and API
+Dependencies point downward. Do not import a layer from a layer below it.
+
+- `domain.py` records only. No files, network, or index.
+- `text.py` token and sentence helpers. No I/O.
+- `config.py` environment and index settings.
+- `indexing/` embeddings, metadata filters, the `VectorIndex` port, Chroma, pgvector.
+- `ingestion/` phase 1 loading and chunking. `ingest_path` is the write path.
+- `generation/` phase 2 rewrite, rerank, grounded generation, query pipeline.
+- `evaluation/` heuristic evaluator and optional LLM judge. `compare` is a harness.
+- `app.py` `ProductionRAG`, the only object the CLI and API construct.
+- `interfaces/` CLI, HTTP, and the chat page.
+- `tests/` mirrors those packages. Do not put a loader assertion in an HTTP test.
 
 ## Commands
 

@@ -15,10 +15,10 @@ from psycopg import sql
 from psycopg.types.json import Json
 
 from contextly.config import Settings
+from contextly.domain import Chunk, RetrievedChunk
+from contextly.indexing.base import IndexMismatch
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.indexing.store import IndexMismatch
-from contextly.models import Chunk, RetrievedChunk
 
 
 class PgVectorStore:

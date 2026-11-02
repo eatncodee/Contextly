@@ -1,4 +1,8 @@
-"""Facade over ingestion and generation."""
+"""Composition root for ingestion, retrieval, and evaluation.
+
+The CLI and the HTTP API construct `ProductionRAG` and do not talk to the
+index themselves.
+"""
 
 from __future__ import annotations
 
@@ -12,10 +16,10 @@ from contextly.generation.reranker import HybridReranker
 from contextly.generation.rewrite import build_rewriter
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.indexing.store import open_store
+from contextly.indexing.base import open_store
 from contextly.ingestion.pipeline import ingest_path
 from contextly.ingestion.strategies import build_chunker
-from contextly.models import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
+from contextly.domain import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
 
 
 class ProductionRAG:

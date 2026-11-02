@@ -1,12 +1,13 @@
-from dataclasses import replace
+"""Each selectable chunker fills the same chunk record, including section fields."""
+
 from pathlib import Path
 
 import pytest
 
 from contextly.config import Settings
-from contextly.generation.pipeline import expand_parents
-from contextly.generation.rewrite import HeuristicRewriter, build_rewriter
+from contextly.domain import LoadedDocument, Page
 from contextly.indexing.embeddings import HashEmbedder
+from contextly.ingestion.loaders import load_document
 from contextly.ingestion.strategies import (
     BUILTIN_CHUNKERS,
     AgenticChunker,
@@ -22,9 +23,7 @@ from contextly.ingestion.strategies import (
     parse_facts,
     register_chunker,
 )
-from contextly.models import LoadedDocument, Page, RetrievedChunk
-from contextly.rag import ProductionRAG
-from contextly.textutil import sentences
+from contextly.text import sentences
 
 HANDBOOK = """# Company Handbook
 
@@ -149,97 +148,8 @@ def test_a_new_chunker_registers_without_editing_build():
         _BUILDERS.pop("whole-window", None)
 
 
-def test_heuristic_rewrite_keeps_the_original_question():
-    rewritten = HeuristicRewriter().rewrite("How long do customers have to request a refund?")
-    assert rewritten[0] == "How long do customers have to request a refund?"
-    assert "long customers request refund" in rewritten
-
-
-def test_gemini_rewrite_requires_a_key():
-    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
-        build_rewriter(Settings(query_rewrite="gemini", gemini_api_key=None))
-
-
-def test_parent_expansion_keeps_one_copy_of_the_parent():
-    metadata = {
-        "parent_id": "p",
-        "parent_text": "short and the rest of the parent.",
-        "section_path": "Doc",
-        "chunk_index": 0,
-        "source": "a.md",
-    }
-    first = RetrievedChunk(id="1", text="[Doc]\nshort", metadata=metadata, score=1.0)
-    second = RetrievedChunk(
-        id="2",
-        text="[Doc]\nother",
-        metadata={**metadata, "chunk_index": 1},
-        score=0.5,
-    )
-    expanded = expand_parents([first, second])
-    assert len(expanded) == 1
-    assert "rest of the parent" in expanded[0].text
-
-
 def test_bench_corpus_is_longer_than_one_fixed_window():
-    from contextly.ingestion.loaders import load_document
-
-    document = load_document(
-        Path("examples/chunker_bench/manual.md"),
-        source="manual.md",
-    )
+    document = load_document(Path("examples/chunker_bench/manual.md"), source="manual.md")
     chunks = FixedSizeChunker(800).chunk(document)
     assert len(chunks) > 1
     assert any(chunk.metadata["spans_sections"] is True for chunk in chunks)
-
-
-def test_compare_scores_only_the_named_chunker(tmp_path):
-    from contextly.evaluation.compare import evaluate_chunker, record_chunker_result
-
-    corpus = tmp_path / "corpus"
-    corpus.mkdir()
-    (corpus / "handbook.md").write_text(HANDBOOK, encoding="utf-8")
-    samples = [
-        {
-            "question": "How long do customers have to request a refund?",
-            "ground_truth": "Customers may request a refund within 30 days of purchase.",
-            "relevant_section": "Refund Policy",
-        }
-    ]
-    settings = Settings(
-        gemini_api_key=None,
-        embedding_provider="local-hash",
-        chroma_path=tmp_path / "unused",
-        chunker="section",
-        query_rewrite="off",
-    )
-    row = evaluate_chunker(corpus, samples, settings, "fixed")
-    assert row["chunker"] == "fixed"
-    assert row["composite"] is not None
-    ledger = tmp_path / "chunker_results.json"
-    recorded = record_chunker_result(ledger, row)
-    assert recorded[0]["composite_delta"] == 0.0
-    again = dict(row)
-    again["composite"] = 0.5
-    replaced = record_chunker_result(ledger, again)
-    assert len(replaced) == 1
-    assert replaced[0]["composite"] == 0.5
-
-
-def test_selecting_a_chunker_is_what_ingest_uses(tmp_path):
-    corpus = tmp_path / "corpus"
-    corpus.mkdir()
-    (corpus / "handbook.md").write_text(HANDBOOK, encoding="utf-8")
-    settings = Settings(
-        gemini_api_key=None,
-        embedding_provider="local-hash",
-        chroma_path=tmp_path / "chroma",
-        chunker="agentic",
-        agentic_propositions="sentences",
-    )
-    rag = ProductionRAG(settings)
-    report = rag.ingest(corpus)
-    assert report.chunker == "agentic"
-    stored = rag.store.collection.get(include=["metadatas"])
-    assert stored["metadatas"]
-    assert all(item["chunker"] == "agentic" for item in stored["metadatas"])
-    assert replace(settings, chunker="section").chunker == "section"

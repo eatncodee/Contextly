@@ -1,8 +1,10 @@
+"""The heuristic scorer needs no API key. The judge must return JSON or raise."""
+
 import pytest
 
 from contextly.evaluation.evaluator import HeuristicEvaluator, LLMJudgeEvaluator
 from contextly.indexing.embeddings import HashEmbedder
-from contextly.models import EvalSample
+from contextly.domain import EvalSample
 
 
 CONTEXT = [
@@ -49,3 +51,10 @@ def test_llm_judge_parses_json_scores():
     assert report.faithfulness == 0.9
     assert report.context_recall == 0.6
     assert report.composite == pytest.approx((0.9 + 0.8 + 0.7 + 0.6) / 4)
+
+
+def test_llm_judge_rejects_a_reply_that_is_not_json():
+    with pytest.raises(ValueError, match="JSON"):
+        LLMJudgeEvaluator(lambda _prompt: "I cannot score this.").evaluate(
+            EvalSample(question="q", answer="a", contexts=["c"])
+        )

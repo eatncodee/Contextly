@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from contextly.config import Settings
 from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
-from contextly.rag import ProductionRAG
+from contextly.app import ProductionRAG
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
