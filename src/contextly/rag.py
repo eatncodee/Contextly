@@ -12,7 +12,7 @@ from contextly.generation.reranker import HybridReranker
 from contextly.generation.rewrite import build_rewriter
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.indexing.store import VectorStore
+from contextly.indexing.store import open_store
 from contextly.ingestion.pipeline import ingest_path
 from contextly.ingestion.strategies import build_chunker
 from contextly.models import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
@@ -22,7 +22,7 @@ class ProductionRAG:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or Settings.from_env()
         self.embedder = build_embedder(self.settings)
-        self.store = VectorStore(self.settings, self.embedder)
+        self.store = open_store(self.settings, self.embedder)
         self.reranker = HybridReranker(
             semantic_weight=self.settings.rerank_semantic_weight,
             bm25_weight=self.settings.rerank_bm25_weight,
@@ -35,10 +35,8 @@ class ProductionRAG:
         self.rewriter = build_rewriter(self.settings)
 
     def reset(self) -> Path:
-        """Remove the local Chroma directory. Nothing from the old index remains."""
-        path = Path(self.settings.chroma_path)
-        self.store.reset()
-        return path
+        """Drop the active collection. Chroma removes its directory. pgvector drops its table."""
+        return self.store.reset()
 
     def ingest(self, path: Path) -> IngestReport:
         return ingest_path(

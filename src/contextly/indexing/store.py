@@ -121,14 +121,15 @@ class VectorStore:
         if ids:
             self.collection.delete(ids=ids)
 
-    def reset(self) -> None:
+    def reset(self) -> Path:
         """Delete the on-disk Chroma directory. The next open creates an empty HNSW index."""
-        path = Path(self.settings.chroma_path).resolve()
+        path = Path(self.settings.chroma_path)
         self.client = None
         self.collection = None
         _release_chroma_clients()
         if path.exists():
             shutil.rmtree(path)
+        return path
 
     def search(
         self,
@@ -165,6 +166,15 @@ class VectorStore:
                 )
             )
         return hits
+
+
+def open_store(settings: Settings, embedder: Embedder):
+    """Open pgvector when `DATABASE_URL` is set, otherwise the local Chroma index."""
+    if settings.resolved_vector_store() == "pgvector":
+        from contextly.indexing.pgvector_store import PgVectorStore
+
+        return PgVectorStore(settings, embedder)
+    return VectorStore(settings, embedder)
 
 
 def _release_chroma_clients() -> None:

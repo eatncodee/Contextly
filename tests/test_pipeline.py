@@ -41,6 +41,77 @@ Employees may work remotely up to three days per week. Core hours are 10:00 to 1
     )
 
 
+def test_fixed_chunker_ingest_query_and_metrics(tmp_path: Path):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    handbook = corpus / "handbook.md"
+    handbook.write_text(
+        "# Company Handbook\n\n"
+        + ("## Refund Policy\n\nCustomers may request a refund within 30 days of purchase. " * 8)
+        + "\n\n## Remote Work\n\nEmployees may work remotely up to three days per week.\n",
+        encoding="utf-8",
+    )
+    rag = ProductionRAG(
+        Settings(
+            gemini_api_key=None,
+            embedding_provider="local-hash",
+            chroma_path=tmp_path / "chroma",
+            vector_store="chroma",
+            chunker="fixed",
+            chunk_size=240,
+            chunk_overlap=0,
+            top_k=3,
+            candidate_k=10,
+        )
+    )
+    report = rag.ingest(corpus)
+    assert report.chunker == "fixed"
+    assert report.chunks_written >= 2
+    result = rag.query("How long do customers have to request a refund?")
+    assert "30 days" in result.answer
+    assert result.citations
+    evaluation = rag.evaluate_result(
+        result,
+        ground_truth="Customers may request a refund within 30 days of purchase.",
+        relevant_section="Refund Policy",
+    )
+    assert evaluation.retrieval_hit_rate == 1.0
+    assert evaluation.faithfulness > 0
+    assert evaluation.composite > 0
+
+
+def test_env_uses_fixed_chunker_and_chroma_until_the_database_url(monkeypatch):
+    for name in (
+        "DATABASE_URL",
+        "PGVECTOR_URL",
+        "VECTOR_STORE",
+        "CHUNKER",
+        "GEMINI_API_KEY",
+        "key",
+        "EMBEDDING_PROVIDER",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings.from_env()
+    assert settings.chunker == "fixed"
+    assert settings.database_url is None
+    assert settings.resolved_vector_store() == "chroma"
+    assert settings.resolved_embedding_provider() == "local-hash"
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:secret@localhost:5432/contextly")
+    selected = Settings.from_env()
+    assert selected.resolved_vector_store() == "pgvector"
+    assert selected.database_url == "postgresql://user:secret@localhost:5432/contextly"
+
+    monkeypatch.delenv("DATABASE_URL")
+    monkeypatch.setenv("VECTOR_STORE", "pgvector")
+    try:
+        Settings.from_env().resolved_vector_store()
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+
+
 def test_ingest_search_filter_and_eval(tmp_path: Path):
     corpus = tmp_path / "corpus"
     corpus.mkdir()

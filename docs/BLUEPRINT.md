@@ -54,7 +54,7 @@ files (pdf, docx, txt, md)
   embedder (Gemini, or local hash when no key)
         |
         v
-  Chroma HNSW collection   <-- ANN index
+  HNSW collection (pgvector when DATABASE_URL is set, else Chroma)
         |
         v
   optional query rewrite
@@ -147,8 +147,9 @@ index the concatenated section bodies, not the raw file bytes.
 
 The chunker in use is `CHUNKER` in the environment (`.env`). `ingest --chunker`
 and `compare --chunker` override it for one command. Switching strategies is
-an environment change. The code default, when `CHUNKER` is unset, stays
-`section`.
+an environment change. `Settings.from_env` uses `fixed` when `CHUNKER` is
+unset, so the first ingest and the metric run use fixed windows. A `Settings`
+object constructed in code still defaults to `section`.
 
 `contextly compare CORPUS DATASET` scores that one chunker. It writes
 `chunker_results.json` beside the dataset, replacing the row for the same
@@ -218,22 +219,33 @@ Cosine distance from Chroma is converted to similarity with `1 - distance`
 before reranking. `search_ef` is the query-time accuracy knob: higher finds
 better neighbors and costs more comparisons.
 
-These parameters are stored on the collection at creation. Chroma does not
-rebuild HNSW when metadata is edited later, so changing them means creating a
-new collection and re-ingesting. `contextly reset` deletes the Chroma
-directory. The next ingest creates a new empty HNSW collection.
+These parameters are stored on the collection at creation. The index is not
+rebuilt when metadata is edited later, so changing them means creating a new
+collection and re-ingesting. `contextly reset` drops the active collection:
+the Chroma directory, or that collection's pgvector table. The next ingest
+creates a new empty HNSW collection.
 
-Chroma stays the store. Its local engine is HNSW, and the metadata `where`
-clause runs before that probe. A separate server such as Qdrant or pgvector
-is the step to take when one process and one disk directory are no longer
-enough. It is not required for this pipeline.
+`VECTOR_STORE=auto` (the default) uses pgvector when `DATABASE_URL` or
+`PGVECTOR_URL` is set, and the local Chroma index until then. Ingest, query,
+eval, and serve all call `open_store`, so adding the connection string is
+enough to start writing documents into Postgres. `VECTOR_STORE=chroma` keeps
+Chroma even if a URL is present. `VECTOR_STORE=pgvector` requires the URL and
+does not fall back. The pgvector table is `ctx_<collection>` with a
+`vector(dim)` column, an HNSW index on cosine ops (`m`, `ef_construction`),
+and `hnsw.ef_search` set per query. Chunk text and metadata live in that
+table. `section_titles` stays a JSON array so a section filter is list
+membership (`@>`), applied in the same SQL statement as the neighbor probe.
+A collection still records `embedding_provider` and `embedding_dim`.
+`IndexMismatch` is raised for either store when those differ. `compare`
+writes a temporary collection name and drops it, including on pgvector, so
+a metric run does not replace the caller's documents.
 
 ## Phase 2 — generation
 
 ### Metadata filtering
 
-Filters are applied **before** the ANN probe, in Chroma's `where` clause, so
-the neighbor search only walks eligible rows.
+Filters are applied **before** the ANN probe, in Chroma's `where` clause or
+pgvector's `WHERE`, so the neighbor search only walks eligible rows.
 
 Supported filters: `source` (exact or list), `file_type`, `section_titles`
 contains a heading, `section_level` at most, `page_start` at least, `page_end`
@@ -344,7 +356,7 @@ src/contextly/
   api.py               HTTP wrapper around the facade
   web/                 chat page served at `/` by `serve`
   ingestion/           loaders, section chunker, strategy registry, ingest pipeline
-  indexing/            embeddings, metadata filters, Chroma ANN store
+  indexing/            embeddings, metadata filters, Chroma and pgvector ANN stores
   generation/          rewrite, reranker, generators, query pipeline
   evaluation/          heuristic evaluator, strategy comparison, optional LLM judge
 docs/BLUEPRINT.md      this file
@@ -378,9 +390,11 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 2. The local embedder is hashed n-grams, not a silent call to a hosted model.
    Quality is lower than Gemini. The collection records which one was used.
 3. Reranking is the hybrid scorer only. No cross-encoder is installed.
-4. The voice assistant's fixed 1000-character window is not the default. The
-   default is the section chunker at 800 characters with 120 characters of
-   overlap inside a section. `fixed` and `fixed-overlap` are selectable.
+4. The voice assistant's fixed 1000-character window is not the section
+   chunker. `section` stays the code default at 800 characters with 120
+   characters of overlap inside a section. The process default is `fixed`
+   (no overlap) so ingestion and metric runs start on fixed windows.
+   `fixed-overlap` and the other strategies stay selectable.
 5. Python stays on 3.14 because that is the version pinned in this repo.
 6. Query rewrite is off unless `QUERY_REWRITE` or `--rewrite` says otherwise.
    Rerank is not pointed at the rewritten string.
@@ -405,3 +419,4 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 | 2026-11-01 | Citations and refusal | Each RAG answer now includes `citations` for chunks that were used, with the passage a reader can open. The Gemini system prompt and the extractive path both say "No. The indexed documents do not contain information about that." when the documents do not contain the answer, and that reply cites nothing. |
 | 2026-11-01 | Answer tone | The Gemini system prompt now asks for a crisp answer that leads with the result, and an explanation only when the question asks for depth. |
 | 2026-11-01 | Rename | The package, CLI, and docs use the name Contextly. The import package is `contextly` and the command is `contextly`. |
+| 2026-11-03 | pgvector | `DATABASE_URL` selects a pgvector HNSW collection. With no URL, ingest, query, and eval stay on Chroma. `Settings.from_env` uses the `fixed` chunker when `CHUNKER` is unset. |

@@ -11,18 +11,23 @@ or scoring path.
 
 ## Invariants
 
-- The default chunker, `section`, does not cross section boundaries. A heading
-  path is stored on every chunk as `section_path` and `section_title`. Other
-  chunkers are selected with `CHUNKER` or `ingest --chunker` and may span
-  headings. They still store those fields: `section_path` is the heading that
-  covers the most characters, and `section_titles` lists every heading touched.
+- `section` does not cross section boundaries. A heading path is stored on
+  every chunk as `section_path` and `section_title`. The process default is
+  `fixed`: `Settings.from_env` uses `fixed` when `CHUNKER` is unset, so the
+  first ingest and the metric run use fixed windows. A `Settings` object
+  built in code still defaults to `section`. Other chunkers are selected with
+  `CHUNKER` or `ingest --chunker` and may span headings. They still store
+  those fields: `section_path` is the heading that covers the most characters,
+  and `section_titles` lists every heading touched.
 - Every chunk carries the metadata fields listed in `docs/BLUEPRINT.md`.
   Values are scalars, except `section_titles`, a list of lowercase headings.
 - Metadata filters are applied in the vector store `where` clause before the
   ANN probe.
 - The collection is an HNSW index (`hnsw:space=cosine`, plus `ann_*` copies of
-  the parameters). Do not mix embedding providers or dimensions in one
-  collection. `VectorStore` raises `IndexMismatch` when they differ.
+  the parameters). `DATABASE_URL` selects pgvector. Until that URL is set,
+  the store is the local Chroma index, so ingest and eval still run. Do not
+  mix embedding providers or dimensions in one collection. The store raises
+  `IndexMismatch` when they differ.
 - Re-ingesting a source deletes that source's chunks first.
 - The default reranker is the hybrid of semantic similarity, BM25, and section
   title overlap, followed by a diversity pass. Do not skip it in the query path.
@@ -39,7 +44,7 @@ or scoring path.
 ## Layout
 
 - `src/contextly/ingestion/` phase 1 loading and section-aware chunking
-- `src/contextly/indexing/` embeddings, filters, Chroma HNSW store
+- `src/contextly/indexing/` embeddings, filters, Chroma and pgvector HNSW stores
 - `src/contextly/generation/` rerank, grounded generation, query pipeline
 - `src/contextly/evaluation/` heuristic evaluator and optional LLM judge
 - `src/contextly/rag.py` the `ProductionRAG` facade used by the CLI and API

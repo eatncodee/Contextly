@@ -21,6 +21,26 @@ def test_filter_where_clause_combines_with_and():
     assert MetadataFilter().to_where() is None
 
 
+def test_filter_sql_matches_the_where_clause():
+    clause, params = MetadataFilter(
+        source=["handbook.md", "policy.pdf"],
+        file_type="md",
+        section="Refund",
+        section_level_max=2,
+        page_min=1,
+        page_max=4,
+    ).to_sql()
+    assert "metadata->>'source' = ANY(%s)" in clause
+    assert "metadata->>'file_type' = %s" in clause
+    assert "metadata->'section_titles' @> %s::jsonb" in clause
+    assert "(metadata->>'section_level')::int <= %s" in clause
+    assert "(metadata->>'page_start')::int >= %s" in clause
+    assert "(metadata->>'page_end')::int <= %s" in clause
+    assert params[0] == ["handbook.md", "policy.pdf"]
+    assert params[2] == '["refund"]'
+    assert MetadataFilter().to_sql() == ("", [])
+
+
 def test_parse_filter_expression():
     parsed = parse_filter_expression("source:handbook.md section:Refund file_type:md")
     assert parsed.source == "handbook.md"

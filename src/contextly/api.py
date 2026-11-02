@@ -50,6 +50,8 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "status": "ok",
             "chunks": rag.store.count(),
             "embedding_provider": rag.embedder.name,
+            "vector_store": rag.settings.resolved_vector_store(),
+            "chunker": rag.settings.chunker,
         }
 
     @app.get("/documents")

@@ -2,9 +2,10 @@
 
 Two-phase retrieval for documents:
 
-1. **Ingestion** loads PDF, DOCX, TXT, and Markdown, splits them on section
-   boundaries, stores a full metadata record on every chunk, and writes an
-   HNSW approximate nearest-neighbor index.
+1. **Ingestion** loads PDF, DOCX, TXT, and Markdown, splits them with the
+   active chunker (`fixed` unless `CHUNKER` says otherwise), stores a full
+   metadata record on every chunk, and writes an HNSW approximate
+   nearest-neighbor index.
 2. **Generation** filters that index by metadata, runs semantic search,
    reranks the candidates, and answers from the retrieved chunks. An evaluator
    scores faithfulness, relevance, context precision, context recall, and
@@ -46,7 +47,8 @@ chat, or the upload button beside the message box, sends PDF, DOCX, TXT, or
 Markdown to `POST /ingest`. Questions go to `POST /query`. Past chats stay in
 the browser. The sidebar library lists what is in the index.
 
-`CHUNKER` in `.env` selects the one active chunker. `compare` scores that
+`CHUNKER` in `.env` selects the one active chunker. It starts as `fixed`.
+`compare` scores that
 chunker and updates `chunker_results.json` beside the dataset. Change
 `CHUNKER` and run the same command to score the next one.
 
@@ -57,9 +59,12 @@ same query and returns the rubric.
 
 ## Index
 
-Chroma HNSW, cosine space, `M=16`, construction ef `200`, search ef `100`.
-Filters are pushed into the query. The reranker mixes semantic similarity,
-BM25, and section-title overlap, then drops near-duplicate overlap chunks.
+HNSW, cosine space, `M=16`, construction ef `200`, search ef `100`. Set
+`DATABASE_URL` (see `.env.example`) and the next ingest writes pgvector.
+Until that URL is set, the index is local Chroma, so ingest and eval still
+run. Filters are pushed into the query. The reranker mixes semantic
+similarity, BM25, and section-title overlap, then drops near-duplicate
+overlap chunks.
 
 ## Tests
 

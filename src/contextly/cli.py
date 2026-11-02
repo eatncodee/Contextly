@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> None:
     )
 
     sub.add_parser("stats", help="Show index size and ANN settings")
-    sub.add_parser("reset", help="Delete the local Chroma directory")
+    sub.add_parser("reset", help="Delete the active vector collection")
 
     serve = sub.add_parser("serve", help="Run the HTTP API")
     serve.add_argument("--host", default="127.0.0.1")
@@ -173,6 +173,8 @@ def main(argv: list[str] | None = None) -> None:
                 {
                     "count": rag.store.count(),
                     "embedding_provider": rag.embedder.name,
+                    "vector_store": rag.settings.resolved_vector_store(),
+                    "chunker": rag.settings.chunker,
                     "index": rag.store.index_metadata(),
                 },
                 indent=2,

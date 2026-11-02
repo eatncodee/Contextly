@@ -10,8 +10,9 @@ metadata written to the index.
 
 1. Read the metadata table and the section-chunking rules in `docs/BLUEPRINT.md`.
 2. Load pages in `src/contextly/ingestion/loaders.py`. Do not chunk there.
-3. The default chunker is `section` in `ingestion/chunker.py`. It must not
-   cross sections. Other strategies are classes in `ingestion/strategies.py`,
+3. `section` in `ingestion/chunker.py` must not cross sections. The CLI
+   default, when `CHUNKER` is unset, is `fixed`. Other strategies are classes
+   in `ingestion/strategies.py`,
    registered with `register_chunker`. They may cross headings and still fill
    every metadata field.
 4. Put every field from the blueprint on `Chunk.metadata`. Scalars only, except `section_titles`.
@@ -28,8 +29,8 @@ Use this when changing retrieval, filters, reranking, or the answer prompt.
    search, hybrid rerank, diversity pass, parent expansion, grounded generation.
    Rewrite variants are extra probes. Rerank still uses the original question.
    The default rewriter is `off`.
-2. Add filter fields in `MetadataFilter.to_where` so they run inside Chroma,
-   not as a Python loop after a full scan.
+2. Add filter fields in `MetadataFilter.to_where` and `MetadataFilter.to_sql`
+   so they run inside the store, not as a Python loop after a full scan.
 3. Ask the index for `candidate_k` neighbors, then rerank down to `top_k`.
 4. If the answer can add a fact that is not in a retrieved chunk, stop and
    tighten the prompt or the extractive fallback. When the chunks do not

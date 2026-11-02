@@ -2,6 +2,6 @@
 
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.indexing.store import VectorStore
+from contextly.indexing.store import VectorStore, open_store
 
-__all__ = ["MetadataFilter", "VectorStore", "build_embedder"]
+__all__ = ["MetadataFilter", "VectorStore", "build_embedder", "open_store"]

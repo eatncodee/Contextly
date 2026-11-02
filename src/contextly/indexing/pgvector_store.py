@@ -1,0 +1,341 @@
+"""Postgres collection backed by a pgvector HNSW index.
+
+The connection string is `DATABASE_URL`. Opening this store connects, creates
+the `vector` extension, and creates the collection table. Filters are SQL
+predicates on the metadata JSON, applied in the same statement as the
+nearest-neighbor probe.
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+from psycopg import sql
+from psycopg.types.json import Json
+
+from contextly.config import Settings
+from contextly.indexing.embeddings import Embedder
+from contextly.indexing.filters import MetadataFilter
+from contextly.indexing.store import IndexMismatch
+from contextly.models import Chunk, RetrievedChunk
+
+
+class PgVectorStore:
+    def __init__(self, settings: Settings, embedder: Embedder) -> None:
+        if not settings.database_url:
+            raise ValueError(
+                "DATABASE_URL is required for the pgvector store. "
+                "Leave VECTOR_STORE=auto until the connection string is set."
+            )
+        if settings.hnsw_space != "cosine":
+            raise ValueError("The pgvector store uses cosine distance.")
+        self.settings = settings
+        self.embedder = embedder
+        self._table = _table_name(settings.collection_name)
+        self._lock = threading.RLock()
+        self._connect()
+        self._open_collection()
+
+    def _connect(self) -> None:
+        import psycopg
+        from pgvector.psycopg import register_vector
+
+        try:
+            self._conn = psycopg.connect(self.settings.database_url, connect_timeout=10)
+        except psycopg.OperationalError as exc:
+            raise RuntimeError(
+                "Could not open the pgvector database. "
+                "Check DATABASE_URL and that Postgres is reachable."
+            ) from exc
+        register_vector(self._conn)
+        self._conn.autocommit = True
+
+    def _open_collection(self) -> None:
+        with self._lock:
+            try:
+                self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            except Exception as exc:
+                raise RuntimeError(
+                    "Postgres refused CREATE EXTENSION vector. "
+                    "Install pgvector and allow the extension on this database."
+                ) from exc
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS contextly_collections (
+                    name TEXT PRIMARY KEY,
+                    embedding_provider TEXT NOT NULL,
+                    embedding_dim INTEGER NOT NULL,
+                    ann_space TEXT NOT NULL,
+                    ann_m INTEGER NOT NULL,
+                    ann_construction_ef INTEGER NOT NULL,
+                    ann_search_ef INTEGER NOT NULL
+                )
+                """
+            )
+            row = self._conn.execute(
+                """
+                SELECT embedding_provider, embedding_dim, ann_space, ann_m,
+                       ann_construction_ef, ann_search_ef
+                FROM contextly_collections
+                WHERE name = %s
+                """,
+                (self._table,),
+            ).fetchone()
+            if row is None:
+                if _table_exists(self._conn, self._table):
+                    raise IndexMismatch(
+                        f"Collection '{self.settings.collection_name}' has a table "
+                        "without index metadata. Reset it before ingesting."
+                    )
+                dim = int(self.embedder.dim)
+                m = int(self.settings.hnsw_m)
+                construction_ef = int(self.settings.hnsw_construction_ef)
+                self._conn.execute(
+                    sql.SQL(
+                        f"""
+                        CREATE TABLE {{}} (
+                            id TEXT PRIMARY KEY,
+                            document TEXT NOT NULL,
+                            embedding vector({dim}) NOT NULL,
+                            metadata JSONB NOT NULL
+                        )
+                        """
+                    ).format(sql.Identifier(self._table))
+                )
+                self._conn.execute(
+                    sql.SQL(
+                        f"""
+                        CREATE INDEX {{}} ON {{}}
+                        USING hnsw (embedding vector_cosine_ops)
+                        WITH (m = {m}, ef_construction = {construction_ef})
+                        """
+                    ).format(
+                        sql.Identifier(_index_name(self._table)),
+                        sql.Identifier(self._table),
+                    )
+                )
+                self._conn.execute(
+                    """
+                    INSERT INTO contextly_collections (
+                        name, embedding_provider, embedding_dim, ann_space,
+                        ann_m, ann_construction_ef, ann_search_ef
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        self._table,
+                        self.embedder.name,
+                        self.embedder.dim,
+                        self.settings.hnsw_space,
+                        self.settings.hnsw_m,
+                        self.settings.hnsw_construction_ef,
+                        self.settings.hnsw_search_ef,
+                    ),
+                )
+                return
+            provider, width = row[0], row[1]
+            if provider != self.embedder.name:
+                raise IndexMismatch(
+                    f"Collection '{self.settings.collection_name}' was built with "
+                    f"embedder '{provider}', not '{self.embedder.name}'. "
+                    "Use a new collection or re-ingest."
+                )
+            if int(width) != self.embedder.dim:
+                raise IndexMismatch(
+                    f"Collection '{self.settings.collection_name}' has embedding "
+                    f"dim {width}, not {self.embedder.dim}."
+                )
+
+    def index_metadata(self) -> dict:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT embedding_provider, embedding_dim, ann_space, ann_m,
+                       ann_construction_ef, ann_search_ef
+                FROM contextly_collections
+                WHERE name = %s
+                """,
+                (self._table,),
+            ).fetchone()
+        if row is None:
+            return {}
+        provider, width, space, m, construction_ef, search_ef = row
+        return {
+            "hnsw:space": space,
+            "hnsw:M": int(m),
+            "hnsw:construction_ef": int(construction_ef),
+            "hnsw:search_ef": int(search_ef),
+            "ann_space": space,
+            "ann_m": int(m),
+            "ann_construction_ef": int(construction_ef),
+            "ann_search_ef": int(search_ef),
+            "embedding_provider": provider,
+            "embedding_dim": int(width),
+            "vector_store": "pgvector",
+        }
+
+    def count(self) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                sql.SQL("SELECT COUNT(*) FROM {}").format(sql.Identifier(self._table))
+            ).fetchone()
+        return int(row[0] if row else 0)
+
+    def list_sources(self) -> list[dict[str, str | int]]:
+        if self.count() == 0:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                sql.SQL(
+                    """
+                    SELECT metadata->>'source' AS source,
+                           (ARRAY_AGG(metadata->>'file_type'
+                                ORDER BY metadata->>'ingested_at' DESC))[1] AS file_type,
+                           COUNT(*)::int AS chunks,
+                           MAX(metadata->>'ingested_at') AS ingested_at
+                    FROM {}
+                    GROUP BY metadata->>'source'
+                    ORDER BY metadata->>'source'
+                    """
+                ).format(sql.Identifier(self._table))
+            ).fetchall()
+        listed: list[dict[str, str | int]] = []
+        for source, file_type, chunks, ingested_at in rows:
+            listed.append(
+                {
+                    "source": str(source or "unknown"),
+                    "file_type": str(file_type or ""),
+                    "chunks": int(chunks),
+                    "ingested_at": str(ingested_at or ""),
+                }
+            )
+        return listed
+
+    def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
+        if len(chunks) != len(embeddings):
+            raise ValueError("chunks and embeddings must be the same length")
+        if not chunks:
+            return
+        statement = sql.SQL(
+            """
+            INSERT INTO {} (id, document, embedding, metadata)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE
+            SET document = EXCLUDED.document,
+                embedding = EXCLUDED.embedding,
+                metadata = EXCLUDED.metadata
+            """
+        ).format(sql.Identifier(self._table))
+        rows = [
+            (chunk.id, chunk.text, embedding, Json(chunk.metadata))
+            for chunk, embedding in zip(chunks, embeddings)
+        ]
+        with self._lock:
+            with self._conn.transaction():
+                with self._conn.cursor() as cursor:
+                    cursor.executemany(statement, rows)
+
+    def delete_source(self, source: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                sql.SQL("DELETE FROM {} WHERE metadata->>'source' = %s").format(
+                    sql.Identifier(self._table)
+                ),
+                (source,),
+            )
+
+    def reset(self) -> Path:
+        """Drop this collection's table. Other collections in the database stay."""
+        with self._lock:
+            self._conn.execute(
+                sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(self._table))
+            )
+            self._conn.execute(
+                "DELETE FROM contextly_collections WHERE name = %s",
+                (self._table,),
+            )
+            self._conn.close()
+        return Path(f"pgvector:{self.settings.collection_name}")
+
+    def search(
+        self,
+        query: str,
+        filters: MetadataFilter | None = None,
+        candidate_k: int | None = None,
+    ) -> list[RetrievedChunk]:
+        total = self.count()
+        if total == 0:
+            return []
+        limit = min(candidate_k or self.settings.candidate_k, total)
+        where_sql, where_params = filters.to_sql() if filters else ("", [])
+        embedding = self.embedder.embed_query(query)
+        statement = sql.SQL(
+            """
+            SELECT id, document, metadata, (embedding <=> %s) AS distance
+            FROM {table}
+            {where}
+            ORDER BY embedding <=> %s
+            LIMIT %s
+            """
+        ).format(
+            table=sql.Identifier(self._table),
+            where=sql.SQL("WHERE " + where_sql) if where_sql else sql.SQL(""),
+        )
+        params: list[object] = [embedding, *where_params, embedding, limit]
+        with self._lock:
+            with self._conn.transaction():
+                ef_search = int(self.settings.hnsw_search_ef)
+                self._conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search}")
+                rows = self._conn.execute(statement, params).fetchall()
+        hits: list[RetrievedChunk] = []
+        for chunk_id, document, metadata, distance in rows:
+            similarity = 1.0 - float(distance if distance is not None else 1.0)
+            hits.append(
+                RetrievedChunk(
+                    id=str(chunk_id),
+                    text=document or "",
+                    metadata=_metadata(metadata),
+                    score=similarity,
+                )
+            )
+        return hits
+
+
+def _table_name(collection: str) -> str:
+    raw = "".join(char if char.isalnum() else "_" for char in collection.lower()).strip("_")
+    raw = raw or "docs"
+    if raw[0].isdigit():
+        raw = f"c_{raw}"
+    return f"ctx_{raw}"[:63]
+
+
+def _index_name(table: str) -> str:
+    return f"{table}_hnsw"[:63]
+
+
+def _table_exists(conn, table: str) -> bool:
+    row = conn.execute(
+        """
+        SELECT 1
+        FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = %s
+        """,
+        (table,),
+    ).fetchone()
+    return row is not None
+
+
+def _metadata(value: object) -> dict:
+    if not isinstance(value, dict):
+        return {}
+    cleaned: dict = {}
+    for key, item in value.items():
+        if isinstance(item, list):
+            cleaned[str(key)] = [str(part) for part in item]
+        elif isinstance(item, (str, int, float, bool)):
+            cleaned[str(key)] = item
+        elif item is None:
+            continue
+        else:
+            cleaned[str(key)] = str(item)
+    return cleaned

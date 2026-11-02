@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
@@ -34,7 +35,7 @@ def evaluate_chunker(
             settings,
             chroma_path=Path(directory) / "chroma",
             chunker=name,
-            collection_name="compare",
+            collection_name=f"compare_{name}_{uuid.uuid4().hex[:12]}",
         )
         rag = ProductionRAG(tuned)
         try:
