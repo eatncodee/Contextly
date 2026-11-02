@@ -51,10 +51,13 @@ Dependencies point downward. Do not import a layer from a layer below it.
 - `indexing/` embeddings, metadata filters, the `VectorIndex` port, Chroma, pgvector.
 - `ingestion/` phase 1 loading and chunking. `ingest_path` is the write path.
 - `generation/` phase 2 rewrite, rerank, grounded generation, query pipeline.
-- `evaluation/` heuristic evaluator and optional LLM judge. `compare` is a harness.
+- `evaluation/` heuristic evaluator and optional LLM judge.
+- `compare.py` at the package root is the application-level chunker harness;
+  it composes `ProductionRAG` and writes the evaluation ledger.
 - `app.py` `ProductionRAG`, the only object the CLI and API construct.
 - `interfaces/` CLI, HTTP, and the chat page.
-- `tests/` mirrors those packages. Do not put a loader assertion in an HTTP test.
+- `tests/` mirrors those packages and root-level workflows. Do not put a loader
+  assertion in an HTTP test.
 
 ## Commands
 

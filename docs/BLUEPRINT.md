@@ -79,8 +79,9 @@ Public entry point: `ProductionRAG` in `src/contextly/app.py`. The CLI and the H
 - `evaluate(samples)` runs phase 2 and then the evaluator.
 
 A CLI (`ingest`, `query`, `eval`, `compare`, `stats`, `serve`) and a small FastAPI app
-call the same object. `compare` scores the one active chunker on a temporary
-index and records that row in a ledger. It does not write the caller's collection.
+call the same object. The application-level `contextly.compare` harness scores
+the one active chunker on a temporary index and records that row in a ledger.
+It does not write the caller's collection.
 
 `contextly serve` also serves a dark chat page at `/`. The page posts files
 to `POST /ingest` and questions to `POST /query`. `GET /documents` lists indexed
@@ -356,7 +357,8 @@ app.py          Composition root. Wires the three phases.
     |
 ingestion/      Files become chunks, then embeddings are written.
 generation/     A question becomes a cited answer.
-evaluation/     Score an answer. compare is a harness, not a metric.
+evaluation/     Score an answer with heuristics or an optional judge.
+compare.py      Run the application-level chunker harness and ledger.
     |
 indexing/       Embeddings, filters, and the Chroma or pgvector adapter.
     |
@@ -371,12 +373,14 @@ src/contextly/
   text.py              shared text helpers
   config.py            environment and index settings
   app.py               ProductionRAG
+  compare.py           chunker comparison harness
   interfaces/          cli.py, api.py, web/
   ingestion/           loaders, section chunker, strategy registry, ingest pipeline
   indexing/            embeddings, filters, base port, chroma.py, pgvector.py
   generation/          rewrite, reranker, generators, query pipeline
-  evaluation/          heuristic evaluator, compare harness, optional LLM judge
-tests/                 one directory per package, plus test_config.py
+  evaluation/          heuristic evaluator, optional LLM judge
+  compare.py           application-level chunker comparison harness
+tests/                 one directory per package, plus test_config.py/test_compare.py
 docs/BLUEPRINT.md      this file
 AGENTS.md              instructions for an agent working in this repo
 SKILLS.md              ingest, generate, and evaluate skills
@@ -434,3 +438,4 @@ text itself contains a heading the chunker can see.
 | 2026-11-01 | Rename | The package, CLI, and docs use the name Contextly. The import package is `contextly` and the command is `contextly`. |
 | 2026-11-03 | pgvector | `DATABASE_URL` selects a pgvector HNSW collection. With no URL, ingest, query, and eval stay on Chroma. `Settings.from_env` uses the `fixed` chunker when `CHUNKER` is unset. |
 | 2026-11-03 | Package layers | Records, text helpers, the index port, the two phases, the composition root, and the CLI/HTTP live in separate modules. Tests sit on the same boundaries. |
+| 2026-11-03 | Structure cleanup | The CLI and comparison test now import the root-level `contextly.compare` harness, matching its application-level role. Moved its test to `tests/test_compare.py`; 39 tests passed with the HTTP TestClient test excluded. The HTTP test hangs in this environment before receiving a response. Built the wheel and confirmed all three chat-page assets are packaged. |

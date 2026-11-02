@@ -1,9 +1,9 @@
-"""Compare scores one named chunker and replaces only that ledger row."""
+"""Tests for the application-level chunker comparison harness."""
 
 from pathlib import Path
 
+from contextly.compare import evaluate_chunker, record_chunker_result
 from contextly.config import Settings
-from contextly.evaluation.compare import evaluate_chunker, record_chunker_result
 
 HANDBOOK = """# Company Handbook
 

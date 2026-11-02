@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from contextly.config import Settings
-from contextly.evaluation.compare import evaluate_chunker, record_chunker_result
+from contextly.compare import evaluate_chunker, record_chunker_result
 from contextly.indexing.filters import MetadataFilter, parse_filter_expression
 from contextly.app import ProductionRAG
 

@@ -1,7 +1,7 @@
 """Score an answer that was already retrieved.
 
-`compare` is the harness that runs one chunker on a temporary index. It is
-not a metric.
+The chunker comparison harness lives at :mod:`contextly.compare` because it
+orchestrates the application rather than defining an evaluation metric.
 """
 
 from contextly.evaluation.evaluator import HeuristicEvaluator, LLMJudgeEvaluator
