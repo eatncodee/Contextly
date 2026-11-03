@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> None:
 
     evaluate = sub.add_parser("eval", help="Run questions from a JSON dataset and score them")
     evaluate.add_argument("dataset", type=Path)
+    evaluate.add_argument("--evaluator", choices=("heuristic", "ragas"), default="heuristic")
 
     compare = sub.add_parser(
         "compare",
@@ -48,6 +49,7 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Ledger file. Defaults to chunker_results.json beside the dataset.",
     )
+    compare.add_argument("--evaluator", choices=("heuristic", "ragas"), default="heuristic")
 
     sub.add_parser("stats", help="Show index size and ANN settings")
     sub.add_parser("reset", help="Delete the active vector collection")
@@ -70,7 +72,7 @@ def main(argv: list[str] | None = None) -> None:
             parser.error(f"dataset not found: {args.dataset}")
         samples = json.loads(args.dataset.read_text(encoding="utf-8"))
         chunker = (args.chunker or settings.chunker).strip().lower()
-        row = evaluate_chunker(args.path, samples, settings, chunker)
+        row = evaluate_chunker(args.path, samples, settings, chunker, evaluator=args.evaluator)
         record_path = args.record or args.dataset.parent / "chunker_results.json"
         ledger = record_chunker_result(record_path, row)
         print(json.dumps({"recorded": str(record_path), "results": ledger}, indent=2))
@@ -145,6 +147,8 @@ def main(argv: list[str] | None = None) -> None:
                 result,
                 ground_truth=row.get("ground_truth"),
                 relevant_section=row.get("relevant_section"),
+                relevant_chunk_ids=row.get("relevant_chunk_ids"),
+                evaluator=args.evaluator,
             )
             reports.append(
                 {

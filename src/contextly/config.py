@@ -63,6 +63,10 @@ class Settings:
     child_chunk_overlap: int = 50
     semantic_breakpoint_percentile: int = 80
     agentic_propositions: str = "sentences"
+    query_log_path: Path | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_host: str = "https://cloud.langfuse.com"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -94,6 +98,10 @@ class Settings:
             semantic_breakpoint_percentile=_env_int("SEMANTIC_BREAKPOINT_PERCENTILE", 80),
             agentic_propositions=os.getenv("AGENTIC_PROPOSITIONS", "sentences").strip().lower()
             or "sentences",
+            query_log_path=Path(os.environ["QUERY_LOG_PATH"]) if os.getenv("QUERY_LOG_PATH") else None,
+            langfuse_public_key=os.getenv("LANGFUSE_PUBLIC_KEY") or None,
+            langfuse_secret_key=os.getenv("LANGFUSE_SECRET_KEY") or None,
+            langfuse_host=os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com"),
         )
 
     def resolved_embedding_provider(self) -> str:

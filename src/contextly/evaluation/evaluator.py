@@ -139,6 +139,63 @@ class LLMJudgeEvaluator:
         )
 
 
+class RagasEvaluator:
+    """Optional Ragas-backed evaluation with a configured Ragas LLM."""
+
+    def __init__(self, embedder: Embedder) -> None:
+        self.embedder = embedder
+
+    def evaluate(self, sample: EvalSample) -> EvalReport:
+        if not sample.ground_truth:
+            raise ValueError("Ragas evaluation requires ground_truth for context precision and recall")
+        try:
+            from datasets import Dataset
+            from ragas import evaluate
+            from ragas.metrics import (
+                answer_relevancy,
+                context_precision,
+                context_recall,
+                faithfulness,
+            )
+        except ImportError as exc:
+            raise RuntimeError(
+                "Ragas evaluation requires the optional dependencies: uv sync --extra ragas"
+            ) from exc
+
+        row = {
+            "question": [sample.question],
+            "answer": [sample.answer],
+            "contexts": [sample.contexts],
+        }
+        metrics = [faithfulness, answer_relevancy, context_precision]
+        row["ground_truth"] = [sample.ground_truth]
+        metrics.append(context_recall)
+        scores = (
+            evaluate(Dataset.from_dict(row), metrics=metrics, show_progress=False)
+            .to_pandas()
+            .iloc[0]
+            .to_dict()
+        )
+        faith = _score(scores, "faithfulness")
+        relevance = _score(scores, "answer_relevancy")
+        precision = _score(scores, "context_precision")
+        recall = _score(scores, "context_recall")
+        hit_rate = _hit_rate(sample)
+        parts = [faith, relevance, precision]
+        parts.append(recall)
+        if hit_rate is not None:
+            parts.append(hit_rate)
+        return EvalReport(
+            faithfulness=faith,
+            answer_relevance=relevance,
+            context_precision=precision,
+            context_recall=recall,
+            retrieval_hit_rate=hit_rate,
+            composite=sum(parts) / len(parts),
+            notes=["Scores from Ragas; retrieval hit rate is computed by this project."],
+        )
+
+
 def _hit_rate(sample: EvalSample) -> float | None:
     if sample.relevant_chunk_ids:
         found = set(sample.retrieved_chunk_ids) & set(sample.relevant_chunk_ids)
@@ -158,3 +215,10 @@ def _extract_json(raw: str) -> str:
     if start == -1 or end == -1 or end < start:
         raise ValueError("LLM judge did not return JSON")
     return raw[start : end + 1]
+
+
+def _score(scores: dict, key: str) -> float:
+    value = scores.get(key)
+    if value is None:
+        raise ValueError(f"Ragas did not return the required {key} score")
+    return max(0.0, min(1.0, float(value)))

@@ -62,6 +62,23 @@ chunker and updates `chunker_results.json` beside the dataset. Change
 `page_max`. `GET /documents` lists indexed sources. `POST /evaluate` runs the
 same query and returns the rubric.
 
+Query logging is off by default. Set `QUERY_LOG_PATH` to append each query,
+returned chunks, and generated answer to a JSONL file.
+Install the optional Ragas evaluator and compare chunking strategies with
+Ragas metrics using:
+
+```bash
+uv sync --extra ragas
+uv run contextly compare examples/corpus examples/eval_set.json --evaluator ragas
+```
+
+Ragas requires `ground_truth` for every evaluation sample to calculate context
+precision and recall. Its LLM configuration follows the Ragas provider
+configuration; the default heuristic evaluator remains offline. To export
+query observations to Langfuse, install `uv sync --extra observability` and set
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (plus `LANGFUSE_HOST` for a
+self-hosted instance).
+
 ## Index
 
 HNSW, cosine space, `M=16`, construction ef `200`, search ef `100`. Set

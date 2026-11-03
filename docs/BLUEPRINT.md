@@ -69,7 +69,10 @@ files (pdf, docx, txt, md)
   grounded generator (Gemini, or extractive fallback)
         |
         v
-  evaluator (faithfulness, relevance, context precision/recall, hit rate)
+  query audit log + optional Langfuse trace
+        |
+        v
+  evaluator (heuristic by default, optional Ragas)
 ```
 
 Public entry point: `ProductionRAG` in `src/contextly/app.py`. The CLI and the HTTP API live under `interfaces/` and call that object only.
@@ -77,6 +80,11 @@ Public entry point: `ProductionRAG` in `src/contextly/app.py`. The CLI and the H
 - `ingest(path)` runs phase 1.
 - `query(question, filters)` runs phase 2.
 - `evaluate(samples)` runs phase 2 and then the evaluator.
+- Set `QUERY_LOG_PATH` to append JSONL audit records containing the question,
+  filters, rewrites, returned chunk text/metadata/scores, and answer. Query
+  logging is off unless a path is configured. When both Langfuse keys are
+  configured and the optional SDK is installed, the same input, answer, and
+  chunks are sent as a Langfuse observation. Export failures do not fail a query.
 
 A CLI (`ingest`, `query`, `eval`, `compare`, `stats`, `serve`) and a small FastAPI app
 call the same object. The application-level `contextly.compare` harness scores
@@ -317,6 +325,8 @@ path, section title, chunk index, page range, scores, and the passage text.
 The chat page hides those passages behind a Sources control. A refusal
 returns an empty citation list. The CLI `query` and `eval` commands and
 `POST /query` and `POST /evaluate` all include the list.
+For Gemini output, each sentence is checked for a citation naming a returned
+chunk; missing citations are added from the highest-ranked retrieved chunk.
 
 When no API key is configured, the extractive generator returns the
 highest-overlap sentences from the reranked chunks and attaches the same
@@ -345,6 +355,20 @@ The heuristic evaluator does not need a judge model:
 The composite score averages the metrics that were computed. An optional LLM
 judge asks Gemini for the same rubric as JSON. Parse failures raise; they do
 not silently become a high score.
+
+`RagasEvaluator` is optional and selected with `--evaluator ragas` for `eval`
+and `compare`, or with the HTTP `/evaluate` request's `evaluator` field.
+Install it with `uv sync --extra ragas`. It uses Ragas
+faithfulness, answer relevancy, context precision, and context recall. Ragas
+mode requires a `ground_truth` for every sample so precision and recall are
+both measured. Configure the evaluator model using the Ragas/OpenAI-compatible
+environment supported by that installed Ragas version. The heuristic
+evaluator remains offline and needs no API key.
+
+Langfuse tracing is optional: install
+`uv sync --extra observability` and set `LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY`, and optionally `LANGFUSE_HOST`. The local JSONL audit
+log works without Langfuse.
 
 ## Package layout
 
@@ -450,3 +474,4 @@ contains a heading the chunker can see.
 | 2026-11-03 | Package layers | Records, text helpers, the index port, the two phases, the composition root, and the CLI/HTTP live in separate modules. Tests sit on the same boundaries. |
 | 2026-11-03 | Structure cleanup | The CLI and comparison test now import the root-level `contextly.compare` harness, matching its application-level role. Moved its test to `tests/test_compare.py`; 39 tests passed with the HTTP TestClient test excluded. The HTTP test hangs in this environment before receiving a response. Built the wheel and confirmed all three chat-page assets are packaged. |
 | 2026-11-02 | Design log | Added `docs/DESIGN_LOG.md` as the place for later decisions and production-readiness notes. No behavior changed. |
+| 2026-11-03 | RAGAS and query observability | Added optional RAGAS evaluation and Langfuse export. JSONL query logging is opt-in through `QUERY_LOG_PATH`; no query data is written by default. |

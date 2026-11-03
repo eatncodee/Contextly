@@ -21,6 +21,11 @@ dependencies = [
     "uvicorn>=0.54.0",
 ]
 
+[project.optional-dependencies]
+ragas = ["ragas>=0.2.15,<0.3"]
+observability = ["langfuse>=4.7.0"]
+monitoring = ["ragas>=0.2.15,<0.3", "langfuse>=4.7.0"]
+
 [project.scripts]
 contextly = "contextly:main"
 
