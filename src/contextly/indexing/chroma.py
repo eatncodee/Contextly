@@ -8,16 +8,13 @@ from pathlib import Path
 import chromadb
 
 from contextly.config import Settings
+from contextly.domain import Chunk, RetrievedChunk
+from contextly.indexing.base import IndexMismatch
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.models import Chunk, RetrievedChunk
 
 
-class IndexMismatch(RuntimeError):
-    pass
-
-
-class VectorStore:
+class ChromaStore:
     def __init__(self, settings: Settings, embedder: Embedder) -> None:
         self.settings = settings
         self.embedder = embedder
@@ -121,14 +118,15 @@ class VectorStore:
         if ids:
             self.collection.delete(ids=ids)
 
-    def reset(self) -> None:
+    def reset(self) -> Path:
         """Delete the on-disk Chroma directory. The next open creates an empty HNSW index."""
-        path = Path(self.settings.chroma_path).resolve()
+        path = Path(self.settings.chroma_path)
         self.client = None
         self.collection = None
         _release_chroma_clients()
         if path.exists():
             shutil.rmtree(path)
+        return path
 
     def search(
         self,

@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import json
 import tempfile
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
 from contextly.config import Settings
 from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.strategies import BUILTIN_CHUNKERS
-from contextly.models import EvalReport
-from contextly.rag import ProductionRAG
+from contextly.domain import EvalReport
+from contextly.app import ProductionRAG
 
 
 def evaluate_chunker(
@@ -25,6 +26,7 @@ def evaluate_chunker(
     samples: list[dict],
     settings: Settings,
     chunker: str,
+    evaluator: str = "heuristic",
 ) -> dict:
     name = chunker.strip().lower()
     if not name:
@@ -34,12 +36,12 @@ def evaluate_chunker(
             settings,
             chroma_path=Path(directory) / "chroma",
             chunker=name,
-            collection_name="compare",
+            collection_name=f"compare_{name}_{uuid.uuid4().hex[:12]}",
         )
         rag = ProductionRAG(tuned)
         try:
             ingested = rag.ingest(corpus)
-            reports = [_score(rag, sample) for sample in samples]
+            reports = [_score(rag, sample, evaluator) for sample in samples]
         finally:
             rag.reset()
     return _summarize(name, ingested.chunks_written, reports)
@@ -68,7 +70,7 @@ def record_chunker_result(path: Path, row: dict) -> list[dict]:
     return existing
 
 
-def _score(rag: ProductionRAG, sample: dict) -> EvalReport:
+def _score(rag: ProductionRAG, sample: dict, evaluator: str = "heuristic") -> EvalReport:
     filters = MetadataFilter(
         source=sample.get("source"),
         section=sample.get("section_filter"),
@@ -80,6 +82,7 @@ def _score(rag: ProductionRAG, sample: dict) -> EvalReport:
         ground_truth=sample.get("ground_truth"),
         relevant_section=sample.get("relevant_section"),
         relevant_chunk_ids=sample.get("relevant_chunk_ids"),
+        evaluator=evaluator,
     )
 
 

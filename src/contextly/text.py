@@ -1,8 +1,12 @@
-"""Small text helpers shared by chunking, reranking, and evaluation."""
+"""Pure text helpers shared by chunking, retrieval, and evaluation.
+
+Nothing in this module reads a file, calls a model, or touches the index.
+"""
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 
 _TOKEN = re.compile(r"[a-z0-9]+")
@@ -90,6 +94,22 @@ def token_overlap(left: str, right: str) -> float:
     if not a or not b:
         return 0.0
     return len(a & b) / len(a | b)
+
+
+def json_strings(raw: str, key: str) -> list[str]:
+    """Read a string list from the first JSON object in a model reply."""
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start == -1 or end <= start:
+        return []
+    try:
+        payload = json.loads(raw[start : end + 1])
+    except json.JSONDecodeError:
+        return []
+    values = payload.get(key, [])
+    if not isinstance(values, list):
+        return []
+    return [item.strip() for item in values if isinstance(item, str) and item.strip()]
 
 
 def cosine(left: list[float], right: list[float]) -> float:

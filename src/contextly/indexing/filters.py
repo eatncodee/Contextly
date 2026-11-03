@@ -1,10 +1,12 @@
-"""Metadata filters translated into a Chroma `where` clause.
+"""Metadata filters translated into the vector store's predicate.
 
 Filters run before the ANN probe so the index only searches eligible rows.
+Chroma receives `to_where`. pgvector receives `to_sql`.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 
@@ -44,6 +46,36 @@ class MetadataFilter:
         if len(clauses) == 1:
             return clauses[0]
         return {"$and": clauses}
+
+    def to_sql(self) -> tuple[str, list[object]]:
+        """WHERE body and bound parameters. Empty string when the filter is open."""
+        clauses: list[str] = []
+        params: list[object] = []
+        if isinstance(self.source, list):
+            if self.source:
+                clauses.append("metadata->>'source' = ANY(%s)")
+                params.append(list(self.source))
+        elif self.source:
+            clauses.append("metadata->>'source' = %s")
+            params.append(self.source)
+        if self.file_type:
+            clauses.append("metadata->>'file_type' = %s")
+            params.append(self.file_type)
+        if self.section:
+            clauses.append("metadata->'section_titles' @> %s::jsonb")
+            params.append(json.dumps([self.section.lower()]))
+        if self.section_level_max is not None:
+            clauses.append("(metadata->>'section_level')::int <= %s")
+            params.append(self.section_level_max)
+        if self.page_min is not None:
+            clauses.append("(metadata->>'page_start')::int >= %s")
+            params.append(self.page_min)
+        if self.page_max is not None:
+            clauses.append("(metadata->>'page_end')::int <= %s")
+            params.append(self.page_max)
+        if not clauses:
+            return "", []
+        return " AND ".join(clauses), params
 
     def as_dict(self) -> dict[str, str | int | float | bool]:
         raw: dict[str, str | int | float | bool] = {}

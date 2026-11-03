@@ -1,5 +1,7 @@
+"""The section chunker does not let one heading's text into another chunk."""
+
 from contextly.ingestion.chunker import chunk_document
-from contextly.models import LoadedDocument, Page
+from contextly.domain import LoadedDocument, Page
 
 HANDBOOK = """# Company Handbook
 

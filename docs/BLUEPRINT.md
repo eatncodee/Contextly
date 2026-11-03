@@ -54,7 +54,7 @@ files (pdf, docx, txt, md)
   embedder (Gemini, or local hash when no key)
         |
         v
-  Chroma HNSW collection   <-- ANN index
+  HNSW collection (pgvector when DATABASE_URL is set, else Chroma)
         |
         v
   optional query rewrite
@@ -69,18 +69,27 @@ files (pdf, docx, txt, md)
   grounded generator (Gemini, or extractive fallback)
         |
         v
-  evaluator (faithfulness, relevance, context precision/recall, hit rate)
+  query audit log + optional Langfuse trace
+        |
+        v
+  evaluator (heuristic by default, optional Ragas)
 ```
 
-Public entry point: `ProductionRAG` in `src/contextly/rag.py`.
+Public entry point: `ProductionRAG` in `src/contextly/app.py`. The CLI and the HTTP API live under `interfaces/` and call that object only.
 
 - `ingest(path)` runs phase 1.
 - `query(question, filters)` runs phase 2.
 - `evaluate(samples)` runs phase 2 and then the evaluator.
+- Set `QUERY_LOG_PATH` to append JSONL audit records containing the question,
+  filters, rewrites, returned chunk text/metadata/scores, and answer. Query
+  logging is off unless a path is configured. When both Langfuse keys are
+  configured and the optional SDK is installed, the same input, answer, and
+  chunks are sent as a Langfuse observation. Export failures do not fail a query.
 
 A CLI (`ingest`, `query`, `eval`, `compare`, `stats`, `serve`) and a small FastAPI app
-call the same object. `compare` scores the one active chunker on a temporary
-index and records that row in a ledger. It does not write the caller's collection.
+call the same object. The application-level `contextly.compare` harness scores
+the one active chunker on a temporary index and records that row in a ledger.
+It does not write the caller's collection.
 
 `contextly serve` also serves a dark chat page at `/`. The page posts files
 to `POST /ingest` and questions to `POST /query`. `GET /documents` lists indexed
@@ -147,8 +156,9 @@ index the concatenated section bodies, not the raw file bytes.
 
 The chunker in use is `CHUNKER` in the environment (`.env`). `ingest --chunker`
 and `compare --chunker` override it for one command. Switching strategies is
-an environment change. The code default, when `CHUNKER` is unset, stays
-`section`.
+an environment change. `Settings.from_env` uses `fixed` when `CHUNKER` is
+unset, so the first ingest and the metric run use fixed windows. A `Settings`
+object constructed in code still defaults to `section`.
 
 `contextly compare CORPUS DATASET` scores that one chunker. It writes
 `chunker_results.json` beside the dataset, replacing the row for the same
@@ -218,22 +228,33 @@ Cosine distance from Chroma is converted to similarity with `1 - distance`
 before reranking. `search_ef` is the query-time accuracy knob: higher finds
 better neighbors and costs more comparisons.
 
-These parameters are stored on the collection at creation. Chroma does not
-rebuild HNSW when metadata is edited later, so changing them means creating a
-new collection and re-ingesting. `contextly reset` deletes the Chroma
-directory. The next ingest creates a new empty HNSW collection.
+These parameters are stored on the collection at creation. The index is not
+rebuilt when metadata is edited later, so changing them means creating a new
+collection and re-ingesting. `contextly reset` drops the active collection:
+the Chroma directory, or that collection's pgvector table. The next ingest
+creates a new empty HNSW collection.
 
-Chroma stays the store. Its local engine is HNSW, and the metadata `where`
-clause runs before that probe. A separate server such as Qdrant or pgvector
-is the step to take when one process and one disk directory are no longer
-enough. It is not required for this pipeline.
+`VECTOR_STORE=auto` (the default) uses pgvector when `DATABASE_URL` or
+`PGVECTOR_URL` is set, and the local Chroma index until then. Ingest, query,
+eval, and serve all call `open_store`, so adding the connection string is
+enough to start writing documents into Postgres. `VECTOR_STORE=chroma` keeps
+Chroma even if a URL is present. `VECTOR_STORE=pgvector` requires the URL and
+does not fall back. The pgvector table is `ctx_<collection>` with a
+`vector(dim)` column, an HNSW index on cosine ops (`m`, `ef_construction`),
+and `hnsw.ef_search` set per query. Chunk text and metadata live in that
+table. `section_titles` stays a JSON array so a section filter is list
+membership (`@>`), applied in the same SQL statement as the neighbor probe.
+A collection still records `embedding_provider` and `embedding_dim`.
+`IndexMismatch` is raised for either store when those differ. `compare`
+writes a temporary collection name and drops it, including on pgvector, so
+a metric run does not replace the caller's documents.
 
 ## Phase 2 — generation
 
 ### Metadata filtering
 
-Filters are applied **before** the ANN probe, in Chroma's `where` clause, so
-the neighbor search only walks eligible rows.
+Filters are applied **before** the ANN probe, in Chroma's `where` clause or
+pgvector's `WHERE`, so the neighbor search only walks eligible rows.
 
 Supported filters: `source` (exact or list), `file_type`, `section_titles`
 contains a heading, `section_level` at most, `page_start` at least, `page_end`
@@ -304,6 +325,8 @@ path, section title, chunk index, page range, scores, and the passage text.
 The chat page hides those passages behind a Sources control. A refusal
 returns an empty citation list. The CLI `query` and `eval` commands and
 `POST /query` and `POST /evaluate` all include the list.
+For Gemini output, each sentence is checked for a citation naming a returned
+chunk; missing citations are added from the highest-ranked retrieved chunk.
 
 When no API key is configured, the extractive generator returns the
 highest-overlap sentences from the reranked chunks and attaches the same
@@ -333,29 +356,65 @@ The composite score averages the metrics that were computed. An optional LLM
 judge asks Gemini for the same rubric as JSON. Parse failures raise; they do
 not silently become a high score.
 
+`RagasEvaluator` is optional and selected with `--evaluator ragas` for `eval`
+and `compare`, or with the HTTP `/evaluate` request's `evaluator` field.
+Install it with `uv sync --extra ragas`. It uses Ragas
+faithfulness, answer relevancy, context precision, and context recall. Ragas
+mode requires a `ground_truth` for every sample so precision and recall are
+both measured. Configure the evaluator model using the Ragas/OpenAI-compatible
+environment supported by that installed Ragas version. The heuristic
+evaluator remains offline and needs no API key.
+
+Langfuse tracing is optional: install
+`uv sync --extra observability` and set `LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY`, and optionally `LANGFUSE_HOST`. The local JSONL audit
+log works without Langfuse.
+
 ## Package layout
+
+Dependency direction is downward. A package does not import the packages above it.
+
+```
+interfaces/     CLI, HTTP, chat page. Call ProductionRAG only.
+    |
+app.py          Composition root. Wires the three phases.
+    |
+ingestion/      Files become chunks, then embeddings are written.
+generation/     A question becomes a cited answer.
+evaluation/     Score an answer with heuristics or an optional judge.
+compare.py      Run the application-level chunker harness and ledger.
+    |
+indexing/       Embeddings, filters, and the Chroma or pgvector adapter.
+    |
+domain.py       Records: documents, chunks, hits, answers, eval samples.
+text.py         Token, sentence, and JSON helpers. No I/O.
+config.py       Environment and index settings.
+```
 
 ```
 src/contextly/
+  domain.py            records only
+  text.py              shared text helpers
   config.py            environment and index settings
-  models.py            documents, chunks, hits, answers, eval samples
-  rag.py               ProductionRAG facade
-  cli.py               ingest, query, eval, stats, serve
-  api.py               HTTP wrapper around the facade
-  web/                 chat page served at `/` by `serve`
+  app.py               ProductionRAG
+  compare.py           chunker comparison harness
+  interfaces/          cli.py, api.py, web/
   ingestion/           loaders, section chunker, strategy registry, ingest pipeline
-  indexing/            embeddings, metadata filters, Chroma ANN store
+  indexing/            embeddings, filters, base port, chroma.py, pgvector.py
   generation/          rewrite, reranker, generators, query pipeline
-  evaluation/          heuristic evaluator, strategy comparison, optional LLM judge
+  evaluation/          heuristic evaluator, optional LLM judge
+  compare.py           application-level chunker comparison harness
+tests/                 one directory per package, plus test_config.py/test_compare.py
 docs/BLUEPRINT.md      this file
 AGENTS.md              instructions for an agent working in this repo
 SKILLS.md              ingest, generate, and evaluate skills
 ```
 
-## Further reading
+Tests follow the same split. A loader test does not open the index. A filter
+test does not rerank. `tests/app/test_service.py` is the place that runs
+ingest, query, and evaluate together.
 
-`docs/` also holds a descriptive map of the code as built, kept separate from
-this normative record:
+## Known defects
 
 - `docs/ARCHITECTURE.md` — component, sequence, and state diagrams.
 - `docs/CODE_MAP.md` — file-by-file symbol inventory and test coverage gaps.
@@ -369,6 +428,9 @@ disagreement is a bug in one of them. Two such disagreements are open: the
 `char_start`/`char_end` description under "Metadata on every chunk" does not
 match the implementation, and DOCX documents do not currently recover their
 headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
+The offsets index a compacted body stream rather than the raw file bytes, and a
+DOCX currently stores `section_title = "Document"` unless its paragraph text
+contains a heading the chunker can see.
 
 ## Decisions
 
@@ -379,9 +441,11 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 2. The local embedder is hashed n-grams, not a silent call to a hosted model.
    Quality is lower than Gemini. The collection records which one was used.
 3. Reranking is the hybrid scorer only. No cross-encoder is installed.
-4. The voice assistant's fixed 1000-character window is not the default. The
-   default is the section chunker at 800 characters with 120 characters of
-   overlap inside a section. `fixed` and `fixed-overlap` are selectable.
+4. The voice assistant's fixed 1000-character window is not the section
+   chunker. `section` stays the code default at 800 characters with 120
+   characters of overlap inside a section. The process default is `fixed`
+   (no overlap) so ingestion and metric runs start on fixed windows.
+   `fixed-overlap` and the other strategies stay selectable.
 5. Python stays on 3.14 because that is the version pinned in this repo.
 6. Query rewrite is off unless `QUERY_REWRITE` or `--rewrite` says otherwise.
    Rerank is not pointed at the rewritten string.
@@ -406,4 +470,9 @@ headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
 | 2026-11-01 | Citations and refusal | Each RAG answer now includes `citations` for chunks that were used, with the passage a reader can open. The Gemini system prompt and the extractive path both say "No. The indexed documents do not contain information about that." when the documents do not contain the answer, and that reply cites nothing. |
 | 2026-11-01 | Answer tone | The Gemini system prompt now asks for a crisp answer that leads with the result, and an explanation only when the question asks for depth. |
 | 2026-11-01 | Rename | The package, CLI, and docs use the name Contextly. The import package is `contextly` and the command is `contextly`. |
+| 2026-11-03 | pgvector | `DATABASE_URL` selects a pgvector HNSW collection. With no URL, ingest, query, and eval stay on Chroma. `Settings.from_env` uses the `fixed` chunker when `CHUNKER` is unset. |
+| 2026-11-03 | Package layers | Records, text helpers, the index port, the two phases, the composition root, and the CLI/HTTP live in separate modules. Tests sit on the same boundaries. |
+| 2026-11-03 | Structure cleanup | The CLI and comparison test now import the root-level `contextly.compare` harness, matching its application-level role. Moved its test to `tests/test_compare.py`; 39 tests passed with the HTTP TestClient test excluded. The HTTP test hangs in this environment before receiving a response. Built the wheel and confirmed all three chat-page assets are packaged. |
 | 2026-11-02 | Design log | Added `docs/DESIGN_LOG.md` as the place for later decisions and production-readiness notes. No behavior changed. |
+| 2026-11-03 | RAGAS and query observability | Added optional RAGAS evaluation and Langfuse export. JSONL query logging is opt-in through `QUERY_LOG_PATH`; no query data is written by default. Added focused evaluator, citation, logging, and HTTP selection coverage; `uv run --group dev python3 -m pytest`: 47 passed. |
+| 2026-11-03 | Historical review documents | Preserved the architecture, code map, production-readiness review, and roadmap from commit `65d0d2c`; marked them as snapshots because their paths predate the `contextly` package reorganization. |

@@ -8,13 +8,13 @@ from contextly.generation.generator import ExtractiveGenerator, GeminiGenerator
 from contextly.generation.reranker import HybridReranker
 from contextly.generation.rewrite import QueryRewriter
 from contextly.indexing.filters import MetadataFilter
-from contextly.indexing.store import VectorStore
-from contextly.models import Citation, GenerationResult, RetrievedChunk
+from contextly.indexing.base import VectorIndex
+from contextly.domain import Citation, GenerationResult, RetrievedChunk
 
 
 def answer_question(
     question: str,
-    store: VectorStore,
+    store: VectorIndex,
     reranker: HybridReranker,
     generator: ExtractiveGenerator | GeminiGenerator,
     filters: MetadataFilter | None = None,
@@ -65,7 +65,7 @@ def expand_parents(chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
 
 
 def _search_variants(
-    store: VectorStore,
+    store: VectorIndex,
     variants: list[str],
     filters: MetadataFilter,
     candidate_k: int,

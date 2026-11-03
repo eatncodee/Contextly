@@ -1,4 +1,8 @@
-"""Document loading and pluggable chunking."""
+"""Phase 1: turn files into chunks.
+
+Loaders read pages and do not chunk. Chunkers cut those pages and attach
+metadata. `ingest_path` is the only function here that embeds and writes.
+"""
 
 from contextly.ingestion.chunker import chunk_document
 from contextly.ingestion.loaders import load_document, load_path

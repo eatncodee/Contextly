@@ -11,8 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from contextly.config import Settings
-from contextly.models import RetrievedChunk
-from contextly.textutil import query_coverage, sentences
+from contextly.domain import RetrievedChunk
+from contextly.text import query_coverage, sentences
 
 NO_INFORMATION = "No. The indexed documents do not contain information about that."
 
@@ -97,8 +97,7 @@ class GeminiGenerator:
         text = (response.choices[0].message.content or "").strip() or NO_INFORMATION
         if declines(text):
             return GeneratedAnswer(NO_INFORMATION, [])
-        cited = [chunk.id for chunk in chunks if f"[{chunk.citation}]" in text or chunk.citation in text]
-        return GeneratedAnswer(text, cited or [chunk.id for chunk in chunks])
+        return _ensure_citations(text, chunks)
 
 
 def build_generator(settings: Settings):
@@ -142,3 +141,27 @@ def _format_context(chunks: list[RetrievedChunk]) -> str:
     for chunk in chunks:
         blocks.append(f"[{chunk.citation}]\n{chunk.text}")
     return "\n\n".join(blocks)
+
+
+def _ensure_citations(answer: str, chunks: list[RetrievedChunk]) -> GeneratedAnswer:
+    """Ensure each non-refusal sentence refers to a chunk sent as context."""
+    if not answer.strip() or not chunks:
+        return GeneratedAnswer(answer, [])
+    citations = {chunk.citation: chunk for chunk in chunks}
+    used: list[str] = []
+    output: list[str] = []
+    for sentence in sentences(answer):
+        if not sentence.strip():
+            continue
+        cited = [chunk for label, chunk in citations.items() if label in sentence]
+        if cited:
+            output.append(sentence)
+            for chunk in cited:
+                if chunk.id not in used:
+                    used.append(chunk.id)
+        else:
+            chunk = chunks[0]
+            output.append(_cite(sentence, chunk.citation))
+            if chunk.id not in used:
+                used.append(chunk.id)
+    return GeneratedAnswer(" ".join(output) if output else answer, used)

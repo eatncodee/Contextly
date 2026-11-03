@@ -11,6 +11,14 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _env_text(name: str) -> str | None:
+    raw = os.getenv(name)
+    if raw is None:
+        return None
+    text = raw.strip().strip('"').strip("'")
+    return text or None
+
+
 def _env_int(name: str, default: int) -> int:
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
@@ -33,6 +41,8 @@ class Settings:
     chat_model: str = "gemini-2.5-flash"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     chroma_path: Path = Path("./chroma_db")
+    database_url: str | None = None
+    vector_store: str = "auto"
     collection_name: str = "docs"
     chunk_size: int = 800
     chunk_overlap: int = 120
@@ -53,6 +63,10 @@ class Settings:
     child_chunk_overlap: int = 50
     semantic_breakpoint_percentile: int = 80
     agentic_propositions: str = "sentences"
+    query_log_path: Path | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_host: str = "https://cloud.langfuse.com"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -66,6 +80,8 @@ class Settings:
             embedding_model=os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001"),
             chat_model=os.getenv("CHAT_MODEL", "gemini-2.5-flash"),
             chroma_path=Path(os.getenv("CHROMA_PATH", "./chroma_db")),
+            database_url=_env_text("DATABASE_URL") or _env_text("PGVECTOR_URL"),
+            vector_store=os.getenv("VECTOR_STORE", "auto").strip().lower() or "auto",
             collection_name=os.getenv("COLLECTION_NAME", "docs"),
             chunk_size=_env_int("CHUNK_SIZE", 800),
             chunk_overlap=_env_int("CHUNK_OVERLAP", 120),
@@ -74,7 +90,7 @@ class Settings:
             hnsw_m=_env_int("HNSW_M", 16),
             hnsw_construction_ef=_env_int("HNSW_CONSTRUCTION_EF", 200),
             hnsw_search_ef=_env_int("HNSW_SEARCH_EF", 100),
-            chunker=os.getenv("CHUNKER", "section").strip().lower() or "section",
+            chunker=os.getenv("CHUNKER", "fixed").strip().lower() or "fixed",
             query_rewrite=os.getenv("QUERY_REWRITE", "off").strip().lower() or "off",
             parent_chunk_size=_env_int("PARENT_CHUNK_SIZE", 2000),
             child_chunk_size=_env_int("CHILD_CHUNK_SIZE", 400),
@@ -82,9 +98,35 @@ class Settings:
             semantic_breakpoint_percentile=_env_int("SEMANTIC_BREAKPOINT_PERCENTILE", 80),
             agentic_propositions=os.getenv("AGENTIC_PROPOSITIONS", "sentences").strip().lower()
             or "sentences",
+            query_log_path=Path(os.environ["QUERY_LOG_PATH"]) if os.getenv("QUERY_LOG_PATH") else None,
+            langfuse_public_key=os.getenv("LANGFUSE_PUBLIC_KEY") or None,
+            langfuse_secret_key=os.getenv("LANGFUSE_SECRET_KEY") or None,
+            langfuse_host=os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com"),
         )
 
     def resolved_embedding_provider(self) -> str:
         if self.embedding_provider == "auto":
             return "gemini" if self.gemini_api_key else "local-hash"
         return self.embedding_provider
+
+    def resolved_vector_store(self) -> str:
+        """`pgvector` when a database URL is configured, otherwise Chroma.
+
+        `VECTOR_STORE=chroma` keeps the local index even if a URL is present.
+        `VECTOR_STORE=pgvector` requires `DATABASE_URL` and does not fall back.
+        """
+        choice = (self.vector_store or "auto").strip().lower()
+        if choice == "auto":
+            return "pgvector" if self.database_url else "chroma"
+        if choice == "pgvector":
+            if not self.database_url:
+                raise ValueError(
+                    "VECTOR_STORE=pgvector requires DATABASE_URL. "
+                    "Leave VECTOR_STORE=auto until the Postgres connection string is set."
+                )
+            return "pgvector"
+        if choice == "chroma":
+            return "chroma"
+        raise ValueError(
+            f"Unknown vector store '{choice}'. Use auto, chroma, or pgvector."
+        )

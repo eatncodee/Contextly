@@ -11,8 +11,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from contextly.config import Settings
-from contextly.ingestion.strategies import _json_strings
-from contextly.textutil import content_tokens
+from contextly.text import content_tokens, json_strings
 
 _CLAUSE = re.compile(r"\s+(?:and|or)\s+|;\s*", re.IGNORECASE)
 
@@ -95,7 +94,7 @@ class GeminiRewriter:
             ],
         )
         raw = response.choices[0].message.content or ""
-        return _unique([question, *_json_strings(raw, "queries")])
+        return _unique([question, *json_strings(raw, "queries")])
 
 
 def _unique(items: list[str]) -> list[str]:

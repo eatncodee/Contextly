@@ -8,9 +8,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from contextly.config import Settings
-from contextly.evaluation.compare import evaluate_chunker, record_chunker_result
+from contextly.compare import evaluate_chunker, record_chunker_result
 from contextly.indexing.filters import MetadataFilter, parse_filter_expression
-from contextly.rag import ProductionRAG
+from contextly.app import ProductionRAG
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> None:
 
     evaluate = sub.add_parser("eval", help="Run questions from a JSON dataset and score them")
     evaluate.add_argument("dataset", type=Path)
+    evaluate.add_argument("--evaluator", choices=("heuristic", "ragas"), default="heuristic")
 
     compare = sub.add_parser(
         "compare",
@@ -48,9 +49,10 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         help="Ledger file. Defaults to chunker_results.json beside the dataset.",
     )
+    compare.add_argument("--evaluator", choices=("heuristic", "ragas"), default="heuristic")
 
     sub.add_parser("stats", help="Show index size and ANN settings")
-    sub.add_parser("reset", help="Delete the local Chroma directory")
+    sub.add_parser("reset", help="Delete the active vector collection")
 
     serve = sub.add_parser("serve", help="Run the HTTP API")
     serve.add_argument("--host", default="127.0.0.1")
@@ -70,7 +72,7 @@ def main(argv: list[str] | None = None) -> None:
             parser.error(f"dataset not found: {args.dataset}")
         samples = json.loads(args.dataset.read_text(encoding="utf-8"))
         chunker = (args.chunker or settings.chunker).strip().lower()
-        row = evaluate_chunker(args.path, samples, settings, chunker)
+        row = evaluate_chunker(args.path, samples, settings, chunker, evaluator=args.evaluator)
         record_path = args.record or args.dataset.parent / "chunker_results.json"
         ledger = record_chunker_result(record_path, row)
         print(json.dumps({"recorded": str(record_path), "results": ledger}, indent=2))
@@ -145,6 +147,8 @@ def main(argv: list[str] | None = None) -> None:
                 result,
                 ground_truth=row.get("ground_truth"),
                 relevant_section=row.get("relevant_section"),
+                relevant_chunk_ids=row.get("relevant_chunk_ids"),
+                evaluator=args.evaluator,
             )
             reports.append(
                 {
@@ -173,6 +177,8 @@ def main(argv: list[str] | None = None) -> None:
                 {
                     "count": rag.store.count(),
                     "embedding_provider": rag.embedder.name,
+                    "vector_store": rag.settings.resolved_vector_store(),
+                    "chunker": rag.settings.chunker,
                     "index": rag.store.index_metadata(),
                 },
                 indent=2,
@@ -183,7 +189,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "serve":
         import uvicorn
 
-        from contextly.api import create_app
+        from contextly.interfaces.api import create_app
 
         uvicorn.run(create_app(rag=rag), host=args.host, port=args.port)
 

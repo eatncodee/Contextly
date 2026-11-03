@@ -12,12 +12,19 @@ dependencies = [
     "fastapi>=0.143.0",
     "google-genai>=2.29.0",
     "openai>=3.28.0",
+    "pgvector>=0.5.1",
+    "psycopg[binary]>=3.3.6",
     "pypdf>=6.20.0",
     "python-docx>=1.2.0",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.32",
     "uvicorn>=0.54.0",
 ]
+
+[project.optional-dependencies]
+ragas = ["ragas>=0.2.15,<0.3"]
+observability = ["langfuse>=4.7.0"]
+monitoring = ["ragas>=0.2.15,<0.3", "langfuse>=4.7.0"]
 
 [project.scripts]
 contextly = "contextly:main"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -13,7 +14,7 @@ from pydantic import BaseModel
 from contextly.config import Settings
 from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
-from contextly.rag import ProductionRAG
+from contextly.app import ProductionRAG
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -37,6 +38,7 @@ class EvalRequest(BaseModel):
     section: str | None = None
     file_type: str | None = None
     top_k: int | None = None
+    evaluator: Literal["heuristic", "ragas"] = "heuristic"
 
 
 def create_app(settings: Settings | None = None, rag: ProductionRAG | None = None) -> FastAPI:
@@ -50,6 +52,8 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "status": "ok",
             "chunks": rag.store.count(),
             "embedding_provider": rag.embedder.name,
+            "vector_store": rag.settings.resolved_vector_store(),
+            "chunker": rag.settings.chunker,
         }
 
     @app.get("/documents")
@@ -129,6 +133,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             result,
             ground_truth=body.ground_truth,
             relevant_section=body.relevant_section,
+            evaluator=body.evaluator,
         )
         return {
             "answer": result.answer,

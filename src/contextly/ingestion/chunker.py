@@ -6,8 +6,8 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from contextly.models import Chunk, LoadedDocument
-from contextly.textutil import sha256_text
+from contextly.domain import Chunk, LoadedDocument
+from contextly.text import sha256_text
 
 _MARKDOWN = re.compile(r"^(#{1,6})\s+(\S.*)$")
 _NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)(?:[.)])?\s+(\S.{0,120})$")
