@@ -446,7 +446,8 @@ contains a heading the chunker can see.
    characters of overlap inside a section. The process default is `fixed`
    (no overlap) so ingestion and metric runs start on fixed windows.
    `fixed-overlap` and the other strategies stay selectable.
-5. Python stays on 3.14 because that is the version pinned in this repo.
+5. The project requires Python 3.14 or newer in `pyproject.toml`. There is no
+   `.python-version` pin; local tooling selects an installed compatible version.
 6. Query rewrite is off unless `QUERY_REWRITE` or `--rewrite` says otherwise.
    Rerank is not pointed at the rewritten string.
 
@@ -476,3 +477,4 @@ contains a heading the chunker can see.
 | 2026-11-02 | Design log | Added `docs/DESIGN_LOG.md` as the place for later decisions and production-readiness notes. No behavior changed. |
 | 2026-11-03 | RAGAS and query observability | Added optional RAGAS evaluation and Langfuse export. JSONL query logging is opt-in through `QUERY_LOG_PATH`; no query data is written by default. Added focused evaluator, citation, logging, and HTTP selection coverage; `uv run --group dev python3 -m pytest`: 47 passed. |
 | 2026-11-03 | Historical review documents | Preserved the architecture, code map, production-readiness review, and roadmap from commit `65d0d2c`; marked them as snapshots because their paths predate the `contextly` package reorganization. |
+| 2026-11-03 | Python version selection | Removed the `.python-version` toolchain pin. `pyproject.toml` remains the source of the minimum supported Python version (`>=3.14`). |
