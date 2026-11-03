@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from contextly.config import Settings
+from contextly.domain import EvalReport
 from contextly.interfaces.api import create_app
 
 
@@ -66,3 +67,30 @@ def test_http_ingest_query_refusal_and_library(tmp_path: Path):
     assert listed.status_code == 200
     sources = [row["source"] for row in listed.json()["documents"]]
     assert "handbook.md" in sources
+
+
+def test_http_evaluate_forwards_selected_evaluator(tmp_path: Path, monkeypatch):
+    app = create_app(
+        Settings(
+            embedding_provider="local-hash",
+            chroma_path=tmp_path / "chroma",
+            vector_store="chroma",
+        )
+    )
+    rag = app.state.rag
+    selected = []
+
+    class FakeEvaluator:
+        def evaluate(self, sample):
+            selected.append(sample.question)
+            return EvalReport(0.8, 0.7, 0.6, 0.5, None, 0.65)
+
+    monkeypatch.setattr(rag, "_evaluator", lambda name: FakeEvaluator() if name == "ragas" else None)
+    response = TestClient(app).post(
+        "/evaluate",
+        json={"question": "q", "ground_truth": "g", "evaluator": "ragas"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["faithfulness"] == 0.8
+    assert selected == ["q"]
