@@ -392,11 +392,21 @@ ingest, query, and evaluate together.
 
 ## Known defects
 
-The `char_start`/`char_end` description under "Metadata on every chunk" does
-not match the implementation: those offsets index a compacted body stream
-rather than the raw file bytes. DOCX documents do not recover their headings,
-so a DOCX currently stores `section_title = "Document"` unless the paragraph
-text itself contains a heading the chunker can see.
+- `docs/ARCHITECTURE.md` — component, sequence, and state diagrams.
+- `docs/CODE_MAP.md` — file-by-file symbol inventory and test coverage gaps.
+- `docs/PRODUCTION_READINESS.md` — gap analysis against production practice,
+  with severity, evidence, and a fix per finding.
+- `docs/ROADMAP.md` — what to build next, in dependency order.
+- `docs/DESIGN_LOG.md` — chronological decisions and production-readiness notes, filled in as the work happens.
+
+Where those documents disagree with this file, this file is the intent and the
+disagreement is a bug in one of them. Two such disagreements are open: the
+`char_start`/`char_end` description under "Metadata on every chunk" does not
+match the implementation, and DOCX documents do not currently recover their
+headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
+The offsets index a compacted body stream rather than the raw file bytes, and a
+DOCX currently stores `section_title = "Document"` unless its paragraph text
+contains a heading the chunker can see.
 
 ## Decisions
 
@@ -439,3 +449,4 @@ text itself contains a heading the chunker can see.
 | 2026-11-03 | pgvector | `DATABASE_URL` selects a pgvector HNSW collection. With no URL, ingest, query, and eval stay on Chroma. `Settings.from_env` uses the `fixed` chunker when `CHUNKER` is unset. |
 | 2026-11-03 | Package layers | Records, text helpers, the index port, the two phases, the composition root, and the CLI/HTTP live in separate modules. Tests sit on the same boundaries. |
 | 2026-11-03 | Structure cleanup | The CLI and comparison test now import the root-level `contextly.compare` harness, matching its application-level role. Moved its test to `tests/test_compare.py`; 39 tests passed with the HTTP TestClient test excluded. The HTTP test hangs in this environment before receiving a response. Built the wheel and confirmed all three chat-page assets are packaged. |
+| 2026-11-02 | Design log | Added `docs/DESIGN_LOG.md` as the place for later decisions and production-readiness notes. No behavior changed. |
