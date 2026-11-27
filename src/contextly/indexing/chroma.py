@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 import chromadb
 
@@ -18,10 +19,29 @@ class ChromaStore:
     def __init__(self, settings: Settings, embedder: Embedder) -> None:
         self.settings = settings
         self.embedder = embedder
-        path = Path(settings.chroma_path)
+        self._client: Any = None
+        self._collection: Any = None
+        self._connect()
+
+    def _connect(self) -> None:
+        path = Path(self.settings.chroma_path)
         path.mkdir(parents=True, exist_ok=True)
-        self.client = chromadb.PersistentClient(path=str(path))
-        self.collection = self._open_collection()
+        self._client = chromadb.PersistentClient(path=str(path))
+        self._collection = self._open_collection()
+
+    @property
+    def client(self) -> Any:
+        if self._client is None:
+            self._connect()
+        assert self._client is not None
+        return self._client
+
+    @property
+    def collection(self) -> Any:
+        if self._collection is None:
+            self._connect()
+        assert self._collection is not None
+        return self._collection
 
     def _index_metadata(self) -> dict[str, str | int]:
         # `hnsw:*` keys configure Chroma's ANN index. Chroma may consume them
@@ -42,17 +62,19 @@ class ChromaStore:
 
     def _collection_names(self) -> list[str]:
         names: list[str] = []
-        for item in self.client.list_collections():
+        assert self._client is not None
+        for item in self._client.list_collections():
             names.append(item if isinstance(item, str) else item.name)
         return names
 
-    def _open_collection(self):
+    def _open_collection(self) -> Any:
         name = self.settings.collection_name
         existing = self._collection_names()
         metadata = self._index_metadata()
+        assert self._client is not None
         if name not in existing:
-            return self.client.create_collection(name=name, metadata=metadata)
-        collection = self.client.get_collection(name=name)
+            return self._client.create_collection(name=name, metadata=metadata)
+        collection = self._client.get_collection(name=name)
         stored = collection.metadata or {}
         provider = stored.get("embedding_provider")
         width = stored.get("embedding_dim")
@@ -119,10 +141,10 @@ class ChromaStore:
             self.collection.delete(ids=ids)
 
     def reset(self) -> Path:
-        """Delete the on-disk Chroma directory. The next open creates an empty HNSW index."""
+        """Delete the on-disk Chroma directory. The next call reopens an empty HNSW index."""
         path = Path(self.settings.chroma_path)
-        self.client = None
-        self.collection = None
+        self._client = None
+        self._collection = None
         _release_chroma_clients()
         if path.exists():
             shutil.rmtree(path)
