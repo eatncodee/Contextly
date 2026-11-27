@@ -2,7 +2,7 @@
 
     git clone --depth 1 --filter=blob:none --sparse https://github.com/kubernetes/website.git site
     git -C site sparse-checkout set content/en/docs/concepts
-    uv run python scripts/build_k8s_corpus.py site datasets/k8s/corpus
+    uv run python scripts/build_k8s_corpus.py site evals/k8s/corpus
 
 Selects every concept page between 3 KB and 40 KB (skipping `_index.md`
 stubs) and rewrites Hugo shortcodes into plain Markdown. The output is
