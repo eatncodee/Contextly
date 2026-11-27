@@ -30,7 +30,10 @@ Dependencies point downward. Do not import a layer from a layer below it.
 - `domain.py` holds records only: no files, network, or index.
 - `text.py` has token and sentence helpers, with no I/O.
 - `config.py` holds environment and index settings.
+- `registry.py` has the named builders every stage registers with.
+- `prompts/` holds versioned prompt files (`<name>/<version>.toml`). Add a new version; never edit one in place.
 - `indexing/` has embeddings, metadata filters, the `VectorIndex` port, Chroma, and pgvector.
+- `retrieval/` has the `Retriever` port: dense, bm25, and hybrid RRF.
 - `ingestion/` covers loading and chunking. `ingest_path` is the write path.
 - `generation/` covers query rewrite, rerank, grounded generation, and the query pipeline.
 - `evaluation/` has the evaluators.
@@ -49,6 +52,8 @@ uv run pytest
 uv run contextly ingest examples/corpus
 uv run contextly query "How long do customers have to request a refund?"
 uv run contextly eval examples/eval_set.json
+uv run contextly components
+uv run contextly --profile profiles/baseline.toml query "..."
 ```
 
 Set `EMBEDDING_PROVIDER=local-hash` to keep a run offline when a Gemini key

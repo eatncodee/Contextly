@@ -60,13 +60,13 @@ files (pdf, docx, txt, md)
   optional query rewrite
         |
         v
-  metadata filter + semantic query
+  retriever: dense ANN | bm25 | hybrid RRF (metadata filter inside the store)
         |
         v
-  hybrid reranker (semantic + BM25 + section match)
+  reranker: hybrid (semantic + BM25 + section match) | none
         |
         v
-  grounded generator (Gemini, or extractive fallback)
+  generator: Gemini (versioned prompt) | extractive
         |
         v
   query audit log + optional Langfuse trace
@@ -95,6 +95,38 @@ It does not write the caller's collection.
 to `POST /ingest` and questions to `POST /query`. `GET /documents` lists indexed
 sources and chunk counts. Chat transcripts stay in the browser; the index only
 stores document chunks.
+
+## Stage ports and profiles
+
+Every stage is a `Protocol` with a `Registry` (`contextly/registry.py`).
+Settings name the implementation; the composition root builds it. Nothing
+outside a registry branches on a strategy name.
+
+| Stage | Setting | Registered |
+| --- | --- | --- |
+| Embedder | `embedding_provider` | `local-hash`, `gemini` |
+| Chunker | `chunker` | `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, `agentic` |
+| Retriever | `retriever` | `dense`, `bm25`, `hybrid` |
+| Query rewrite | `query_rewrite` | `off`, `heuristic`, `gemini` |
+| Reranker | `reranker` | `hybrid`, `none` |
+| Generator | `generator` | `auto`, `extractive`, `gemini` |
+
+`contextly components` prints the live list. A **profile** is a TOML file in
+`profiles/` whose keys are `Settings` fields, optionally grouped in tables
+for reading. `--profile path` or `PROFILE=path` overlays it on the
+environment; keys it sets win, and an unknown key raises. Every answer
+carries a `pipeline` record naming the profile and each stage's
+implementation, plus the prompt as `name@version#fingerprint` when a model
+wrote the answer.
+
+### Prompts
+
+Prompts live in `src/contextly/prompts/<name>/<version>.toml` with `system`
+and `user` templates and ship inside the wheel. `answer_prompt` and
+`rewrite_prompt` select them as `name@version`; a bare name means the latest
+version. The fingerprint is the first 12 hex characters of the SHA-256 of
+the prompt text. A prompt change is a new version file, never an edit in
+place, so logged answers stay traceable.
 
 ## Phase 1 — ingestion
 
@@ -275,19 +307,32 @@ own ANN query under the same metadata filter. Hits merge by id, keeping the
 higher semantic score, then trim to `candidate_k`. The hybrid reranker scores
 the original question. `query --rewrite` overrides the setting for one command.
 
-### Semantic search
+### Retrieval
 
-The query is embedded with the same provider as the index. The store asks the
-ANN index for `candidate_k` neighbors (default 20) under the metadata filter.
-If the collection is smaller than `candidate_k`, the request is clamped to the
+`dense` embeds the query with the index's provider and asks the ANN index for
+`candidate_k` neighbors (default 20) under the metadata filter. If the
+collection is smaller than `candidate_k`, the request is clamped to the
 collection size. A filter that matches nothing returns no hits.
+
+`bm25` asks the store for every chunk that passes the filter (`scan`, which
+runs the same `where` / `WHERE` predicate inside the store), builds an Okapi
+BM25 index (`k1 = 1.5`, `b = 0.75`) over that pool, and caches it per filter
+until the next ingest or reset. Score is BM25 divided by the query's best
+BM25, so it lies in `[0, 1]`. Chunks with no matching term are not returned.
+
+`hybrid` runs both and fuses them with reciprocal rank fusion:
+`sum(1 / (rrf_k + rank))` with `rrf_k = 60`, normalized so the top hit is 1.
+RRF needs no calibration between cosine and BM25 scales.
+
+Each hit keeps the raw per-retriever values in `signals` (`dense`, `bm25`,
+`rrf`). The query log records them.
 
 ### Reranker
 
 The hybrid reranker rescores those candidates:
 
 ```
-0.60 * semantic similarity
+0.60 * semantic similarity   (signals["dense"] when present, else the retriever score)
 + 0.30 * normalized BM25
 + 0.10 * token overlap with the section title
 ```
@@ -305,13 +350,16 @@ The offline extractive generator quotes a sentence only when at least 34% of
 the query's content words appear in it. Stopwords do not count. The
 `[section path]` prefix is removed before that check.
 
-The hybrid reranker is the only reranker. There is no cross-encoder.
+`none` keeps the retriever's order and truncates to `top_k`. It is the
+baseline the other rerankers are measured against. There is no
+cross-encoder yet.
 
 ### Generator
 
 The production generator calls Gemini (`gemini-2.5-flash` by default) through
 the OpenAI-compatible endpoint, matching the voice assistant's chat client.
-The system prompt requires the model to use only the retrieved chunks and to
+`generator = auto` picks Gemini when a key is set and the extractive path
+otherwise. The system prompt (`answer@v1`) requires the model to use only the retrieved chunks and to
 cite each claim as `[source | section_path | chunk_index]`. When the chunks
 do not contain the answer, the model must not guess or use outside knowledge.
 It must say no, with exactly: "No. The indexed documents do not contain
@@ -380,6 +428,7 @@ interfaces/     CLI, HTTP, chat page. Call ProductionRAG only.
 app.py          Composition root. Wires the three phases.
     |
 ingestion/      Files become chunks, then embeddings are written.
+retrieval/      Dense, BM25, and hybrid RRF candidate retrieval.
 generation/     A question becomes a cited answer.
 evaluation/     Score an answer with heuristics or an optional judge.
 compare.py      Run the application-level chunker harness and ledger.
@@ -388,7 +437,9 @@ indexing/       Embeddings, filters, and the Chroma or pgvector adapter.
     |
 domain.py       Records: documents, chunks, hits, answers, eval samples.
 text.py         Token, sentence, and JSON helpers. No I/O.
-config.py       Environment and index settings.
+config.py       Environment settings and profile overlay.
+registry.py     Named builders for every stage.
+prompts/        Versioned prompt files.
 ```
 
 ```
@@ -434,7 +485,8 @@ contains a heading the chunker can see.
    may cross a heading; `spans_sections` records that.
 2. The local embedder is hashed n-grams, not a silent call to a hosted model.
    Quality is lower than Gemini. The collection records which one was used.
-3. Reranking is the hybrid scorer only. No cross-encoder is installed.
+3. Reranking defaults to the hybrid scorer. `none` exists as the measured
+   baseline. A cross-encoder is adopted only if the eval ledger shows it wins.
 4. The voice assistant's fixed 1000-character window is not the section
    chunker. `section` stays the code default at 800 characters with 120
    characters of overlap inside a section. The process default is `fixed`
@@ -472,4 +524,5 @@ contains a heading the chunker can see.
 | 2026-11-03 | RAGAS and query observability | Added optional RAGAS evaluation and Langfuse export. JSONL query logging is opt-in through `QUERY_LOG_PATH`; no query data is written by default. Added focused evaluator, citation, logging, and HTTP selection coverage; `uv run --group dev python3 -m pytest`: 47 passed. |
 | 2026-11-03 | Historical review documents | Preserved the architecture, code map, production-readiness review, and roadmap from commit `65d0d2c`; marked them as snapshots because their paths predate the `contextly` package reorganization. |
 | 2026-11-27 | Foundation | Recreated a virtualenv carried over from the old project name (INC-001). Added ruff, mypy, and pytest config and a GitHub Actions workflow running all three. mypy found `reset()` leaving a null store (INC-002); the Chroma store now reopens lazily. Archived the historical review docs, folded `SKILLS.md` into `AGENTS.md`, added `docs/VISION.md` and `docs/incidents/`. `uv run pytest`: 47 passed. |
+| 2026-11-27 | Stage ports | Added `Registry` and ports for retriever, reranker, and generator; embedder, chunker, and rewrite moved onto the same registry. New `bm25` and `hybrid` (RRF) retrievers over `store.scan(filters)`. Prompts moved to versioned TOML with fingerprints. TOML profiles (`profiles/baseline.toml`) and `contextly components`. Each answer records its `pipeline`. `uv run pytest`: 66 passed. |
 | 2026-11-03 | Python version selection | Removed the `.python-version` toolchain pin. `pyproject.toml` remains the source of the minimum supported Python version (`>=3.14`). |

@@ -1,0 +1,20 @@
+name = "baseline"
+description = "The simplest pipeline. Every other profile is measured against it."
+
+[ingest]
+embedding_provider = "local-hash"
+chunker = "fixed"
+chunk_size = 800
+chunk_overlap = 0
+
+[retrieve]
+retriever = "dense"
+query_rewrite = "off"
+candidate_k = 20
+
+[rerank]
+reranker = "none"
+top_k = 5
+
+[generate]
+generator = "extractive"

@@ -121,6 +121,7 @@ def main(argv: list[str] | None = None) -> None:
                 {
                     "answer": result.answer,
                     "generator": result.generator,
+                    "pipeline": result.pipeline,
                     "rewrites": result.rewrites,
                     "filters": result.filters,
                     "citations": [citation.as_dict() for citation in result.citations],
