@@ -52,6 +52,19 @@ def main(argv: list[str] | None = None) -> None:
     )
     compare.add_argument("--evaluator", choices=("heuristic", "ragas"), default="heuristic")
 
+    bench = sub.add_parser("bench", help="Score profiles on the golden set in a TTL sandbox and update the ledger")
+    bench.add_argument("profiles", nargs="*", type=Path, help="Profile TOML files. Empty runs the current settings.")
+    bench.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
+    bench.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
+    bench.add_argument("--ledger", type=Path, default=Path("results/ledger.json"))
+    bench.add_argument("--limit", type=int, help="Score only the first N golden items")
+    bench.add_argument("--ttl", type=float, default=3600, help="Sandbox time-to-live in seconds")
+    bench.add_argument("--no-record", action="store_true", help="Print results without writing the ledger")
+
+    golden = sub.add_parser("golden-check", help="Validate that every gold quote exists in its source file")
+    golden.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
+    golden.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
+
     sub.add_parser("stats", help="Show index size and ANN settings")
     sub.add_parser("components", help="List every registered implementation for each stage")
     sub.add_parser("reset", help="Delete the active vector collection")
@@ -64,9 +77,15 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "components":
         print(json.dumps(_components(), indent=2))
         return
+    if args.command == "golden-check":
+        _golden_check(args.golden, args.corpus)
+        return
     if args.profile and not args.profile.exists():
         parser.error(f"profile not found: {args.profile}")
     settings = load_settings(args.profile)
+    if args.command == "bench":
+        _bench(parser, args, settings)
+        return
     if args.command == "ingest" and args.chunker:
         settings = replace(settings, chunker=args.chunker.strip().lower())
     if args.command == "query" and args.rewrite:
@@ -201,6 +220,49 @@ def main(argv: list[str] | None = None) -> None:
         from contextly.interfaces.api import create_app
 
         uvicorn.run(create_app(rag=rag), host=args.host, port=args.port)
+
+
+def _golden_check(golden: Path, corpus: Path) -> None:
+    from contextly.evaluation.golden import load_golden, validate
+
+    items = load_golden(golden)
+    problems = validate(items, corpus)
+    answerable = sum(item.answerable for item in items)
+    print(json.dumps({"items": len(items), "answerable": answerable, "unanswerable": len(items) - answerable,
+                      "problems": problems}, indent=2))
+    if problems:
+        raise SystemExit(1)
+
+
+def _bench(parser: argparse.ArgumentParser, args: argparse.Namespace, settings) -> None:
+    import sys
+
+    from contextly.bench import record_runs, render_markdown, run_benchmark, run_details
+    from contextly.evaluation.golden import dataset_fingerprint, load_golden, validate
+
+    for path in (args.corpus, args.golden, *args.profiles):
+        if not path.exists():
+            parser.error(f"not found: {path}")
+    items = load_golden(args.golden)
+    problems = validate(items, args.corpus)
+    if problems:
+        parser.error("golden set is invalid: " + "; ".join(problems[:5]))
+    if args.limit:
+        items = items[: args.limit]
+    profiles = [settings.with_profile(path) for path in args.profiles] or [settings]
+    runs = run_benchmark(profiles, args.corpus, items, ttl_seconds=args.ttl,
+                         progress=lambda message: print(message, file=sys.stderr))
+    fingerprint = dataset_fingerprint(args.golden)
+    rows = [run.ledger_row(str(args.golden), fingerprint) for run in runs]
+    if not args.no_record and not args.limit:
+        ledger = record_runs(args.ledger, rows)
+        args.ledger.with_name("RESULTS.md").write_text(render_markdown(ledger), encoding="utf-8")
+        details = args.ledger.parent / "runs"
+        details.mkdir(parents=True, exist_ok=True)
+        for run in runs:
+            (details / f"{run.profile}.json").write_text(json.dumps(run_details(run), indent=2), encoding="utf-8")
+    print(json.dumps([{"profile": run.profile, "metrics": run.summary, "failures": run.failures} for run in runs],
+                     indent=2))
 
 
 def _components() -> dict[str, list[str]]:

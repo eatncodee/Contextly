@@ -1,0 +1,102 @@
+"""Disposable index environments with a time-to-live.
+
+An eval run, a benchmark, or a test ingests into a sandbox instead of the
+caller's collection. The sandbox is removed when the `with` block exits,
+including on an exception. A process that dies before cleanup leaves a
+manifest with an expiry time; `sweep` removes every expired sandbox, and
+opening a new sandbox sweeps first, so leaked indexes cannot accumulate
+disk or database cost.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import time
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from contextly.config import Settings
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_ROOT = Path(".sandboxes")
+MANIFEST = "sandbox.json"
+
+
+@dataclass(frozen=True)
+class Sandbox:
+    id: str
+    path: Path
+    expires_at: float
+
+    def settings(self, base: Settings) -> Settings:
+        """`base` pointed at this sandbox's own Chroma directory and collection name."""
+        return replace(
+            base,
+            chroma_path=self.path / "chroma",
+            collection_name=f"sbx_{self.id}",
+            query_log_path=None,
+        )
+
+
+@contextmanager
+def sandbox(
+    ttl_seconds: float = 3600,
+    root: Path = DEFAULT_ROOT,
+    on_close: Callable[[Sandbox], None] | None = None,
+    clock: Callable[[], float] = time.time,
+) -> Iterator[Sandbox]:
+    """Yield a fresh sandbox and always remove it afterwards.
+
+    `on_close` runs before the directory is deleted. Use it to drop remote
+    state, such as a pgvector table, that the directory does not hold.
+    """
+    sweep(root, clock=clock)
+    box = _create(root, ttl_seconds, clock)
+    try:
+        yield box
+    finally:
+        try:
+            if on_close is not None:
+                on_close(box)
+        finally:
+            shutil.rmtree(box.path, ignore_errors=True)
+
+
+def sweep(root: Path = DEFAULT_ROOT, clock: Callable[[], float] = time.time) -> list[str]:
+    """Delete every sandbox past its expiry. Returns the removed ids."""
+    if not root.is_dir():
+        return []
+    removed: list[str] = []
+    now = clock()
+    for folder in root.iterdir():
+        manifest = folder / MANIFEST
+        if not folder.is_dir():
+            continue
+        try:
+            expires = float(json.loads(manifest.read_text(encoding="utf-8"))["expires_at"])
+        except (OSError, ValueError, KeyError):
+            # No readable manifest: treat an old folder as leaked, a new one as being created.
+            expires = folder.stat().st_mtime + 3600
+        if expires <= now:
+            shutil.rmtree(folder, ignore_errors=True)
+            removed.append(folder.name)
+            logger.info("sandbox %s expired and was removed", folder.name)
+    return removed
+
+
+def _create(root: Path, ttl_seconds: float, clock: Callable[[], float]) -> Sandbox:
+    box_id = uuid.uuid4().hex[:12]
+    path = root / box_id
+    path.mkdir(parents=True)
+    created = clock()
+    box = Sandbox(id=box_id, path=path, expires_at=created + ttl_seconds)
+    (path / MANIFEST).write_text(
+        json.dumps({"id": box_id, "created_at": created, "expires_at": box.expires_at}), encoding="utf-8"
+    )
+    return box

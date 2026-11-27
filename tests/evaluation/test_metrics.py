@@ -1,0 +1,73 @@
+"""Evidence-based relevance and the deterministic metric definitions."""
+
+import math
+
+from contextly.domain import RetrievedChunk
+from contextly.evaluation.golden import Evidence
+from contextly.evaluation.metrics import (
+    citation_scores,
+    covers,
+    lexical_faithfulness,
+    percentile,
+    retrieval_scores,
+    strip_citations,
+    token_f1,
+)
+
+QUOTE = "A ReplicaSet ensures that a specified number of pod replicas are running at any given time."
+EVIDENCE = Evidence("rs.md", QUOTE)
+
+
+def _chunk(chunk_id: str, text: str, source: str = "rs.md") -> RetrievedChunk:
+    return RetrievedChunk(id=chunk_id, text=text, metadata={"source": source}, score=0.5)
+
+
+def test_a_chunk_covers_evidence_only_from_the_same_source():
+    assert covers(_chunk("a", f"[RS]\nIntro. {QUOTE} More."), EVIDENCE)
+    assert not covers(_chunk("b", QUOTE, source="other.md"), EVIDENCE)
+
+
+def test_a_quote_split_across_chunks_credits_the_larger_half():
+    words = QUOTE.split()
+    first, second = " ".join(words[:10]), " ".join(words[8:])
+    assert covers(_chunk("a", first), EVIDENCE) or covers(_chunk("b", second), EVIDENCE)
+
+
+def test_retrieval_scores_rank_aware():
+    chunks = [_chunk("x", "unrelated text about volumes"), _chunk("a", QUOTE)]
+    scores = retrieval_scores(chunks, [EVIDENCE])
+    assert scores["hit"] == 1.0
+    assert scores["recall"] == 1.0
+    assert scores["precision"] == 0.5
+    assert scores["mrr"] == 0.5
+    assert math.isclose(scores["ndcg"], 1 / math.log2(3))
+
+
+def test_retrieval_scores_zero_when_evidence_missing():
+    scores = retrieval_scores([_chunk("x", "nothing relevant here at all")], [EVIDENCE])
+    assert scores == {"hit": 0.0, "recall": 0.0, "precision": 0.0, "mrr": 0.0, "ndcg": 0.0}
+
+
+def test_citation_scores_separate_validity_and_support():
+    good, off_topic = _chunk("a", QUOTE), _chunk("x", "volumes and storage classes")
+    scores = citation_scores([good, off_topic], {"a", "x"}, [EVIDENCE])
+    assert scores == {"citation_validity": 1.0, "citation_support": 0.5, "citation_recall": 1.0}
+
+
+def test_token_f1_ignores_citations_and_stopwords():
+    answer = strip_citations("Pods stay running at the replica count [rs.md | RS | 0].")
+    assert "[" not in answer
+    assert token_f1("specified number of pod replicas running", QUOTE) > 0.5
+    assert token_f1("completely different words", QUOTE) == 0.0
+
+
+def test_lexical_faithfulness_flags_unsupported_sentences():
+    contexts = [QUOTE]
+    assert lexical_faithfulness("A ReplicaSet keeps a specified number of pod replicas running.", contexts) == 1.0
+    assert lexical_faithfulness("Kubernetes was written by penguins in 1802.", contexts) == 0.0
+
+
+def test_percentile_nearest_rank():
+    assert percentile([10, 20, 30, 40], 50) == 20
+    assert percentile([10, 20, 30, 40], 95) == 40
+    assert percentile([], 50) == 0.0
