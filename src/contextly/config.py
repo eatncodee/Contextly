@@ -66,6 +66,9 @@ class Settings:
     answer_prompt: str = "answer@v1"
     rewrite_prompt: str = "rewrite@v1"
     rrf_k: int = 60
+    local_embedding_model: str = "BAAI/bge-small-en-v1.5"
+    cross_encoder_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    model_cache_dir: Path = Path.home() / ".cache" / "contextly" / "models"
     profile: str = ""
     parent_chunk_size: int = 2000
     child_chunk_size: int = 400
@@ -134,7 +137,7 @@ class Settings:
             raise ValueError(f"Profile {path} sets unknown settings: {', '.join(unknown)}")
         coerced: dict[str, Any] = {}
         for key, value in overrides.items():
-            if key in {"chroma_path", "query_log_path"} and value is not None:
+            if key in {"chroma_path", "query_log_path", "model_cache_dir"} and value is not None:
                 value = Path(value)
             coerced[key] = value
         return replace(self, **coerced)

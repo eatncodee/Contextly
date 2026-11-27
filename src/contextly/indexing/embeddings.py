@@ -10,7 +10,8 @@ from __future__ import annotations
 import hashlib
 import math
 from itertools import pairwise
-from typing import Protocol
+from pathlib import Path
+from typing import Any, Protocol
 
 from contextly.config import Settings
 from contextly.registry import Registry
@@ -85,7 +86,7 @@ class GeminiEmbedder:
     def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         result = self._client.models.embed_content(
             model=self._model,
-            contents=texts,
+            contents=list[Any](texts),
             config=self._types.EmbedContentConfig(output_dimensionality=self.dim),
         )
         embeddings = result.embeddings or []
@@ -100,7 +101,33 @@ class GeminiEmbedder:
         return vectors
 
 
+class FastEmbedEmbedder:
+    """A local ONNX sentence embedder (BGE small by default). No API key, CPU only.
+
+    The collection records the model name, so switching models raises
+    `IndexMismatch` instead of mixing vector spaces.
+    """
+
+    def __init__(self, model: str, cache_dir: Path) -> None:
+        try:
+            from fastembed import TextEmbedding
+        except ImportError as exc:
+            raise ImportError("EMBEDDING_PROVIDER=fastembed needs `uv sync --extra local`") from exc
+        self._model = TextEmbedding(model_name=model, cache_dir=str(cache_dir))
+        self.name = f"fastembed/{model}"
+        self.dim = len(next(iter(self._model.query_embed(["probe"]))))
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [[float(x) for x in vector] for vector in self._model.embed(texts, batch_size=64)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return [float(x) for x in next(iter(self._model.query_embed([text])))]
+
+
 EMBEDDERS: Registry[Embedder] = Registry("embedding provider")
+EMBEDDERS.register(
+    "fastembed", lambda settings: FastEmbedEmbedder(settings.local_embedding_model, settings.model_cache_dir)
+)
 EMBEDDERS.register("local-hash", lambda settings: HashEmbedder())
 EMBEDDERS.register("gemini", lambda settings: GeminiEmbedder(settings))
 

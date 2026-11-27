@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
+from pathlib import Path
 from typing import Protocol
 
 from contextly.config import Settings
@@ -127,7 +129,43 @@ def _mmr(hits: list[RetrievedChunk], top_k: int, lambda_mult: float) -> list[Ret
     return selected
 
 
+class CrossEncoderReranker:
+    """Score each (query, chunk) pair jointly with a local cross-encoder.
+
+    Slower than the hybrid scorer (one model pass per candidate) and usually
+    more precise, because the model reads the query and passage together
+    instead of comparing two independent vectors.
+    """
+
+    name = "cross-encoder"
+
+    def __init__(self, model: str, cache_dir: Path) -> None:
+        try:
+            from fastembed.rerank.cross_encoder import TextCrossEncoder
+        except ImportError as exc:
+            raise ImportError("RERANKER=cross-encoder needs `uv sync --extra local`") from exc
+        self._model = TextCrossEncoder(model_name=model, cache_dir=str(cache_dir))
+
+    def rerank(self, query: str, hits: list[RetrievedChunk], top_k: int) -> list[RetrievedChunk]:
+        if not hits or top_k <= 0:
+            return []
+        logits = list(self._model.rerank(query, [hit.text for hit in hits], batch_size=32))
+        scored = [
+            replace(hit, rerank_score=_sigmoid(logit), signals={**hit.signals, "cross_encoder": float(logit)})
+            for hit, logit in zip(hits, logits, strict=True)
+        ]
+        scored.sort(key=lambda hit: hit.rerank_score or 0.0, reverse=True)
+        return scored[:top_k]
+
+
+def _sigmoid(value: float) -> float:
+    return 1.0 / (1.0 + math.exp(-max(-50.0, min(50.0, float(value)))))
+
+
 RERANKERS: Registry[Reranker] = Registry("reranker")
+RERANKERS.register(
+    "cross-encoder", lambda settings: CrossEncoderReranker(settings.cross_encoder_model, settings.model_cache_dir)
+)
 RERANKERS.register("none", lambda settings: PassthroughReranker())
 RERANKERS.register(
     "hybrid",
