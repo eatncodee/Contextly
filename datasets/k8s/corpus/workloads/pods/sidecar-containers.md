@@ -1,0 +1,146 @@
+# Sidecar Containers
+
+Sidecar containers are the secondary containers that run along with the main
+application container within the same Pod.
+These containers are used to enhance or to extend the functionality of the primary _app
+container_ by providing additional services, or functionality such as logging, monitoring,
+security, or data synchronization, without directly altering the primary application code.
+
+Typically, you only have one app container in a Pod. For example, if you have a web
+application that requires a local webserver, the local webserver is a sidecar and the
+web application itself is the app container.
+
+## Sidecar containers in Kubernetes {#pod-sidecar-containers}
+
+Kubernetes implements sidecar containers as a special case of
+init containers; sidecar containers remain
+running after Pod startup. This document uses the term _regular init containers_ to clearly
+refer to containers that only run during Pod startup.
+
+Provided that your cluster has the `SidecarContainers`
+feature gate enabled
+(the feature is active by default since Kubernetes v1.29), you can specify a `restartPolicy`
+for containers listed in a Pod's `initContainers` field.
+These restartable _sidecar_ containers are independent from other init containers and from
+the main application container(s) within the same pod.
+These can be started, stopped, or restarted without affecting the main application container
+and other init containers.
+
+You can also run a Pod with multiple containers that are not marked as init or sidecar
+containers. This is appropriate if the containers within the Pod are required for the
+Pod to work overall, but you don't need to control which containers start or stop first.
+You could also do this if you need to support older versions of Kubernetes that don't
+support a container-level `restartPolicy` field.
+
+### Example application {#sidecar-example}
+
+Here's an example of a Deployment with two containers, one of which is a sidecar:
+
+**Note:**
+In this example, the sidecar container is intentionally defined under `initContainers`
+with `restartPolicy: Always`. Kubernetes treats such containers as sidecars that continue
+running for the lifetime of the Pod.
+
+(Example manifest: `application/deployment-sidecar.yaml`)
+
+## Sidecar containers and Pod lifecycle
+
+If an init container is created with its `restartPolicy` set to `Always`, it will
+start and remain running during the entire life of the Pod. This can be helpful for
+running supporting services separated from the main application containers.
+
+If a `readinessProbe` is specified for this init container, its result will be used
+to determine the `ready` state of the Pod.
+
+Since these containers are defined as init containers, they benefit from the same
+ordering and sequential guarantees as regular init containers, allowing you to mix
+sidecar containers with regular init containers for complex Pod initialization flows.
+
+Compared to regular init containers, sidecars defined within `initContainers` continue to
+run after they have started. This is important when there is more than one entry inside
+`.spec.initContainers` for a Pod. After a sidecar-style init container is running (the kubelet
+has set the `started` status for that init container to true), the kubelet then starts the
+next init container from the ordered `.spec.initContainers` list.
+That status either becomes true because there is a process running in the
+container and no startup probe defined, or as a result of its `startupProbe` succeeding.
+
+Upon Pod termination,
+the kubelet postpones terminating sidecar containers until the main application container has fully stopped.
+The sidecar containers are then shut down in the opposite order of their appearance in the Pod specification.
+This approach ensures that the sidecars remain operational, supporting other containers within the Pod,
+until their service is no longer required.
+
+### Jobs with sidecar containers
+
+If you define a Job that uses sidecar using Kubernetes-style init containers,
+the sidecar container in each Pod does not prevent the Job from completing after the
+main container has finished.
+
+Here's an example of a Job with two containers, one of which is a sidecar:
+
+(Example manifest: `application/job/job-sidecar.yaml`)
+
+## Differences from application containers
+
+Sidecar containers run alongside _app containers_ in the same pod. However, they do not
+execute the primary application logic; instead, they provide supporting functionality to
+the main application.
+
+Sidecar containers have their own independent lifecycles. They can be started, stopped,
+and restarted independently of app containers. This means you can update, scale, or
+maintain sidecar containers without affecting the primary application.
+
+Sidecar containers share the same network and storage namespaces with the primary
+container. This co-location allows them to interact closely and share resources.
+
+From a Kubernetes perspective, the sidecar container's graceful termination is less important.
+When other containers take all allotted graceful termination time, the sidecar containers
+will receive the `SIGTERM` signal, followed by the `SIGKILL` signal, before they have time to terminate gracefully.
+So exit codes different from `0` (`0` indicates successful exit), for sidecar containers are normal
+on Pod termination and should be generally ignored by the external tooling.
+
+## Differences from init containers
+
+Sidecar containers work alongside the main container, extending its functionality and
+providing additional services.
+
+Sidecar containers run concurrently with the main application container. They are active
+throughout the lifecycle of the pod and can be started and stopped independently of the
+main container. Unlike init containers,
+sidecar containers support probes to control their lifecycle.
+
+Sidecar containers can interact directly with the main application containers, because
+like init containers they always share the same network, and can optionally also share
+volumes (filesystems).
+
+Init containers stop before the main containers start up, so init containers cannot
+exchange messages with the app container in a Pod. Any data passing is one-way
+(for example, an init container can put information inside an `emptyDir` volume).
+
+Changing the image of a sidecar container will not cause the Pod to restart, but will
+trigger a container restart.
+
+## Resource requests and limits {#resource-sharing-within-containers}
+
+The scheduler places a Pod on a node based on how much of each resource the Pod
+requests as a whole, so the requests that you set on sidecar containers can affect
+whether and where the Pod can be scheduled.
+
+Sidecar containers keep running alongside the app containers, so Kubernetes adds
+their requests to those of the app containers.
+When an init container starts, the sidecar containers listed before it in the
+`initContainers` field are already running, so Kubernetes counts their requests
+together with the request of that init container.
+As a result, the order of sidecar containers and init containers in the
+`initContainers` field can change the request of the Pod.
+
+See Effective Pod requests and limits
+to learn how Kubernetes calculates the requests and limits of a Pod, with examples.
+
+## What's next
+
+* Learn how to Adopt Sidecar Containers
+* Read a blog post on native sidecar containers.
+* Read about creating a Pod that has an init container.
+* Learn about the types of probes: liveness, readiness, startup probe.
+* Learn about pod overhead.
