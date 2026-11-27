@@ -2,10 +2,9 @@
 
 import pytest
 
+from contextly.domain import EvalSample
 from contextly.evaluation.evaluator import HeuristicEvaluator, LLMJudgeEvaluator
 from contextly.indexing.embeddings import HashEmbedder
-from contextly.domain import EvalSample
-
 
 CONTEXT = [
     "[Refund Policy]\nCustomers may request a refund within 30 days of purchase."

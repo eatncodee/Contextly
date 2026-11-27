@@ -32,6 +32,7 @@ class PgVectorStore:
             raise ValueError("The pgvector store uses cosine distance.")
         self.settings = settings
         self.embedder = embedder
+        self._dsn: str = settings.database_url
         self._table = _table_name(settings.collection_name)
         self._lock = threading.RLock()
         self._connect()
@@ -42,7 +43,7 @@ class PgVectorStore:
         from pgvector.psycopg import register_vector
 
         try:
-            self._conn = psycopg.connect(self.settings.database_url, connect_timeout=10)
+            self._conn = psycopg.connect(self._dsn, connect_timeout=10)
         except psycopg.OperationalError as exc:
             raise RuntimeError(
                 "Could not open the pgvector database. "
@@ -228,12 +229,10 @@ class PgVectorStore:
         ).format(sql.Identifier(self._table))
         rows = [
             (chunk.id, chunk.text, embedding, Json(chunk.metadata))
-            for chunk, embedding in zip(chunks, embeddings)
+            for chunk, embedding in zip(chunks, embeddings, strict=True)
         ]
-        with self._lock:
-            with self._conn.transaction():
-                with self._conn.cursor() as cursor:
-                    cursor.executemany(statement, rows)
+        with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
+            cursor.executemany(statement, rows)
 
     def delete_source(self, source: str) -> None:
         with self._lock:
@@ -282,11 +281,10 @@ class PgVectorStore:
             where=sql.SQL("WHERE " + where_sql) if where_sql else sql.SQL(""),
         )
         params: list[object] = [embedding, *where_params, embedding, limit]
-        with self._lock:
-            with self._conn.transaction():
-                ef_search = int(self.settings.hnsw_search_ef)
-                self._conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search}")
-                rows = self._conn.execute(statement, params).fetchall()
+        with self._lock, self._conn.transaction():
+            ef_search = int(self.settings.hnsw_search_ef)
+            self._conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search}")
+            rows = self._conn.execute(statement, params).fetchall()
         hits: list[RetrievedChunk] = []
         for chunk_id, document, metadata, distance in rows:
             similarity = 1.0 - float(distance if distance is not None else 1.0)

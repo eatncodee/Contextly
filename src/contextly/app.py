@@ -9,17 +9,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from contextly.config import Settings
+from contextly.domain import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
 from contextly.evaluation.evaluator import HeuristicEvaluator, RagasEvaluator
 from contextly.generation.generator import build_generator
 from contextly.generation.pipeline import answer_question
 from contextly.generation.reranker import HybridReranker
 from contextly.generation.rewrite import build_rewriter
+from contextly.indexing.base import open_store
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.indexing.base import open_store
 from contextly.ingestion.pipeline import ingest_path
 from contextly.ingestion.strategies import build_chunker
-from contextly.domain import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
 from contextly.observability import QueryObserver
 
 

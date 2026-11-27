@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from itertools import pairwise
 from typing import Protocol
 
 from contextly.config import Settings
@@ -44,7 +45,7 @@ class HashEmbedder:
         if not tokens:
             return vector
         features = list(tokens)
-        features.extend(f"{left}_{right}" for left, right in zip(tokens, tokens[1:]))
+        features.extend(f"{left}_{right}" for left, right in pairwise(tokens))
         for feature in features:
             digest = hashlib.sha256(feature.encode("utf-8")).digest()
             index = int.from_bytes(digest[:4], "little") % self.dim
@@ -86,7 +87,10 @@ class GeminiEmbedder:
             contents=texts,
             config=self._types.EmbedContentConfig(output_dimensionality=self.dim),
         )
-        vectors = [_normalize(list(item.values)) for item in result.embeddings]
+        embeddings = result.embeddings or []
+        if len(embeddings) != len(texts):
+            raise ValueError(f"Gemini returned {len(embeddings)} embeddings for {len(texts)} texts")
+        vectors = [_normalize(list(item.values or [])) for item in embeddings]
         for vector in vectors:
             if len(vector) != self.dim:
                 raise ValueError(

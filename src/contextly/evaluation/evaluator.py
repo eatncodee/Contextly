@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import json
 
-from contextly.indexing.embeddings import Embedder
 from contextly.domain import EvalReport, EvalSample
+from contextly.indexing.embeddings import Embedder
 from contextly.text import cosine, sentences, token_overlap
 
 

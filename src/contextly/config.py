@@ -70,7 +70,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        key = os.getenv("GEMINI_API_KEY") or os.getenv("key") or None
+        key = os.getenv("GEMINI_API_KEY") or os.getenv("key") or None  # noqa: SIM112 - voice-assistant alias
         if key is not None and key.strip() == "":
             key = None
         provider = os.getenv("EMBEDDING_PROVIDER", "auto").strip().lower()

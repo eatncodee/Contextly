@@ -10,10 +10,11 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Protocol
 
 from contextly.config import Settings
+from contextly.domain import Chunk, LoadedDocument
 from contextly.indexing.embeddings import Embedder, HashEmbedder
 from contextly.ingestion.chunker import (
     _Section,
@@ -21,7 +22,6 @@ from contextly.ingestion.chunker import (
     parse_sections,
     section_keys,
 )
-from contextly.domain import Chunk, LoadedDocument
 from contextly.text import cosine, json_strings, sentences, sha256_text
 
 _SENTENCE_SPAN = re.compile(r".+?(?:[.!?](?=\s+[A-Z0-9]|$)|\Z)", re.DOTALL)
@@ -579,7 +579,7 @@ def _build_chunks(
     chunker: str,
     ingested_at: str | None,
 ) -> list[Chunk]:
-    stamped = ingested_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamped = ingested_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     owners: list[list[_Section]] = [
         _overlapping(span.start, span.end, ranges) for span in spans
     ]

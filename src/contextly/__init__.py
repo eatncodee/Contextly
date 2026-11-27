@@ -1,7 +1,7 @@
 """Contextly: section-aware ingestion and grounded generation."""
 
-from contextly.config import Settings
 from contextly.app import ProductionRAG
+from contextly.config import Settings
 
 __all__ = ["ProductionRAG", "Settings"]
 

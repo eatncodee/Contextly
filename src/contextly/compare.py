@@ -14,11 +14,11 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 
+from contextly.app import ProductionRAG
 from contextly.config import Settings
+from contextly.domain import EvalReport
 from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.strategies import BUILTIN_CHUNKERS
-from contextly.domain import EvalReport
-from contextly.app import ProductionRAG
 
 
 def evaluate_chunker(
