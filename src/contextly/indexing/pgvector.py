@@ -298,6 +298,19 @@ class PgVectorStore:
             )
         return hits
 
+    def scan(self, filters: MetadataFilter | None = None) -> list[RetrievedChunk]:
+        where_sql, where_params = filters.to_sql() if filters else ("", [])
+        statement = sql.SQL("SELECT id, document, metadata FROM {table} {where} ORDER BY id").format(
+            table=sql.Identifier(self._table),
+            where=sql.SQL("WHERE " + where_sql) if where_sql else sql.SQL(""),
+        )
+        with self._lock:
+            rows = self._conn.execute(statement, where_params).fetchall()
+        return [
+            RetrievedChunk(id=str(chunk_id), text=document or "", metadata=_metadata(metadata), score=0.0)
+            for chunk_id, document, metadata in rows
+        ]
+
 
 def _table_name(collection: str) -> str:
     raw = "".join(char if char.isalnum() else "_" for char in collection.lower()).strip("_")

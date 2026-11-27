@@ -9,30 +9,27 @@ contain the answer.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Protocol
 
 from contextly.config import Settings
 from contextly.domain import RetrievedChunk
+from contextly.prompts import Prompt, load_prompt
+from contextly.registry import Registry
 from contextly.text import query_coverage, sentences
 
 NO_INFORMATION = "No. The indexed documents do not contain information about that."
-
-_SYSTEM = """You answer questions using only the context chunks below.
-
-Rules:
-- Use only facts that appear in the chunks.
-- Every factual claim must cite the chunk it came from, written exactly as [source | section_path | chunk_index].
-- Cite only chunks you actually use. Do not cite a chunk that does not support the claim.
-- If the chunks do not contain the answer, do not guess, infer, or use outside knowledge.
-- When the information is not in the documents, say no. Reply with exactly this sentence and nothing else: No. The indexed documents do not contain information about that.
-- Be a helpful agent. Use a crisp tone. Lead with the answer in one or two sentences.
-- Explain only when the user asks an in-depth question, such as why, how, or a request to explain. Otherwise do not add background.
-"""
-
 
 @dataclass
 class GeneratedAnswer:
     text: str
     used_ids: list[str]
+    prompt: str = ""
+
+
+class Generator(Protocol):
+    name: str
+
+    def generate(self, question: str, chunks: list[RetrievedChunk]) -> GeneratedAnswer: ...
 
 
 class ExtractiveGenerator:
@@ -68,11 +65,12 @@ class ExtractiveGenerator:
 class GeminiGenerator:
     name = "gemini"
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, prompt: Prompt | None = None) -> None:
         if not settings.gemini_api_key:
             raise ValueError("GEMINI_API_KEY is required for the gemini generator")
         from openai import OpenAI
 
+        self.prompt = prompt or load_prompt(settings.answer_prompt)
         self._model = settings.chat_model
         self._client = OpenAI(
             api_key=settings.gemini_api_key,
@@ -87,23 +85,26 @@ class GeminiGenerator:
             model=self._model,
             temperature=0.2,
             messages=[
-                {"role": "system", "content": _SYSTEM},
-                {
-                    "role": "user",
-                    "content": f"Context:\n{context}\n\nQuestion: {question}",
-                },
+                {"role": "system", "content": self.prompt.system},
+                {"role": "user", "content": self.prompt.render_user(context=context, question=question)},
             ],
         )
         text = (response.choices[0].message.content or "").strip() or NO_INFORMATION
+        prompt_ref = f"{self.prompt.id}#{self.prompt.fingerprint}"
         if declines(text):
-            return GeneratedAnswer(NO_INFORMATION, [])
-        return _ensure_citations(text, chunks)
+            return GeneratedAnswer(NO_INFORMATION, [], prompt_ref)
+        answer = _ensure_citations(text, chunks)
+        answer.prompt = prompt_ref
+        return answer
 
 
-def build_generator(settings: Settings):
-    if settings.gemini_api_key:
-        return GeminiGenerator(settings)
-    return ExtractiveGenerator()
+GENERATORS: Registry[Generator] = Registry("generator")
+GENERATORS.register("extractive", lambda settings: ExtractiveGenerator())
+GENERATORS.register("gemini", lambda settings: GeminiGenerator(settings))
+
+
+def build_generator(settings: Settings) -> Generator:
+    return GENERATORS.build(settings.resolved_generator(), settings)
 
 
 def declines(answer: str) -> bool:

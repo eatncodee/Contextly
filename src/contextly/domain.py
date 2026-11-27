@@ -42,6 +42,7 @@ class RetrievedChunk:
     metadata: dict[str, str | int | float | bool | list[str]]
     score: float
     rerank_score: float | None = None
+    signals: dict[str, float] = field(default_factory=dict)
 
     @property
     def citation(self) -> str:
@@ -117,6 +118,7 @@ class GenerationResult:
     generator: str
     rewrites: list[str] = field(default_factory=list)
     citations: list[Citation] = field(default_factory=list)
+    pipeline: dict[str, str] = field(default_factory=dict)
 
 
 def _as_int(value: object) -> int:

@@ -1,0 +1,5 @@
+name = "rewrite"
+version = "v1"
+description = "Three short search queries for multi-query retrieval."
+system = """Write three short search queries for a document index. Reply with a JSON object {"queries": ["..."]}. Do not answer the question."""
+user = """{question}"""

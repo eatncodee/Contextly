@@ -1,32 +1,33 @@
-"""Phase 2: optional rewrite, filter, semantic search, rerank, generate."""
+"""Phase 2: optional rewrite, filtered retrieval, rerank, generate."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 
 from contextly.domain import Citation, GenerationResult, RetrievedChunk
-from contextly.generation.generator import ExtractiveGenerator, GeminiGenerator
-from contextly.generation.reranker import HybridReranker
+from contextly.generation.generator import Generator
+from contextly.generation.reranker import Reranker
 from contextly.generation.rewrite import QueryRewriter
-from contextly.indexing.base import VectorIndex
 from contextly.indexing.filters import MetadataFilter
+from contextly.retrieval.base import Retriever
 
 
 def answer_question(
     question: str,
-    store: VectorIndex,
-    reranker: HybridReranker,
-    generator: ExtractiveGenerator | GeminiGenerator,
+    retriever: Retriever,
+    reranker: Reranker,
+    generator: Generator,
     filters: MetadataFilter | None = None,
     top_k: int = 5,
     candidate_k: int = 20,
     rewriter: QueryRewriter | None = None,
+    pipeline: dict[str, str] | None = None,
 ) -> GenerationResult:
     filters = filters or MetadataFilter()
     variants = rewriter.rewrite(question) if rewriter is not None else [question]
     if not variants:
         variants = [question]
-    hits = _search_variants(store, variants, filters, candidate_k)
+    hits = _retrieve_variants(retriever, variants, filters, candidate_k)
     ranked = expand_parents(reranker.rerank(question, hits, top_k=top_k))
     generated = generator.generate(question, ranked)
     by_id = {chunk.id: chunk for chunk in ranked}
@@ -35,6 +36,9 @@ def answer_question(
         for chunk_id in generated.used_ids
         if chunk_id in by_id
     ]
+    stages = dict(pipeline or {})
+    if generated.prompt:
+        stages["prompt"] = generated.prompt
     return GenerationResult(
         question=question,
         answer=generated.text,
@@ -43,6 +47,7 @@ def answer_question(
         generator=generator.name,
         rewrites=variants,
         citations=citations,
+        pipeline=stages,
     )
 
 
@@ -64,8 +69,8 @@ def expand_parents(chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
     return kept
 
 
-def _search_variants(
-    store: VectorIndex,
+def _retrieve_variants(
+    retriever: Retriever,
     variants: list[str],
     filters: MetadataFilter,
     candidate_k: int,
@@ -73,7 +78,7 @@ def _search_variants(
     best: dict[str, RetrievedChunk] = {}
     order: list[str] = []
     for variant in variants:
-        for hit in store.search(variant, filters=filters, candidate_k=candidate_k):
+        for hit in retriever.retrieve(variant, filters, candidate_k):
             current = best.get(hit.id)
             if current is None:
                 best[hit.id] = hit

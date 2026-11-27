@@ -9,8 +9,8 @@ from contextly.domain import LoadedDocument, Page
 from contextly.indexing.embeddings import HashEmbedder
 from contextly.ingestion.loaders import load_document
 from contextly.ingestion.strategies import (
-    _BUILDERS,
     BUILTIN_CHUNKERS,
+    CHUNKERS,
     AgenticChunker,
     FixedOverlapChunker,
     FixedSizeChunker,
@@ -145,7 +145,7 @@ def test_a_new_chunker_registers_without_editing_build():
         assert chunker.name == "whole-window"
         assert "whole-window" not in BUILTIN_CHUNKERS
     finally:
-        _BUILDERS.pop("whole-window", None)
+        CHUNKERS.unregister("whole-window")
 
 
 def test_bench_corpus_is_longer_than_one_fixed_window():

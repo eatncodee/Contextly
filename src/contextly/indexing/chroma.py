@@ -186,6 +186,22 @@ class ChromaStore:
             )
         return hits
 
+    def scan(self, filters: MetadataFilter | None = None) -> list[RetrievedChunk]:
+        where = filters.to_where() if filters else None
+        result = self.collection.get(where=where, include=["documents", "metadatas"])
+        ids = result.get("ids") or []
+        documents = result.get("documents") or []
+        metadatas = result.get("metadatas") or []
+        return [
+            RetrievedChunk(
+                id=chunk_id,
+                text=documents[index] or "",
+                metadata=dict(metadatas[index] or {}),
+                score=0.0,
+            )
+            for index, chunk_id in enumerate(ids)
+        ]
+
 
 def _release_chroma_clients() -> None:
     """Drop Chroma's process-wide client cache so the directory can be removed."""
