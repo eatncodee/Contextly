@@ -407,7 +407,7 @@ src/contextly/
 tests/                 one directory per package, plus test_config.py/test_compare.py
 docs/BLUEPRINT.md      this file
 AGENTS.md              instructions for an agent working in this repo
-SKILLS.md              ingest, generate, and evaluate skills
+docs/VISION.md         principles and phase roadmap
 ```
 
 Tests follow the same split. A loader test does not open the index. A filter
@@ -416,18 +416,12 @@ ingest, query, and evaluate together.
 
 ## Known defects
 
-- `docs/ARCHITECTURE.md` — component, sequence, and state diagrams.
-- `docs/CODE_MAP.md` — file-by-file symbol inventory and test coverage gaps.
-- `docs/PRODUCTION_READINESS.md` — gap analysis against production practice,
-  with severity, evidence, and a fix per finding.
-- `docs/ROADMAP.md` — what to build next, in dependency order.
-- `docs/DESIGN_LOG.md` — chronological decisions and production-readiness notes, filled in as the work happens.
-
-Where those documents disagree with this file, this file is the intent and the
-disagreement is a bug in one of them. Two such disagreements are open: the
+The historical review in `docs/archive/` (architecture, code map, production
+readiness, roadmap) describes commit `65d0d2c`. Two of its findings are still
+open: the
 `char_start`/`char_end` description under "Metadata on every chunk" does not
 match the implementation, and DOCX documents do not currently recover their
-headings. Both are tracked as P0-2 and P0-1 in `PRODUCTION_READINESS.md`.
+headings. Both are tracked as P0-2 and P0-1 in `docs/archive/PRODUCTION_READINESS.md`.
 The offsets index a compacted body stream rather than the raw file bytes, and a
 DOCX currently stores `section_title = "Document"` unless its paragraph text
 contains a heading the chunker can see.
@@ -477,4 +471,5 @@ contains a heading the chunker can see.
 | 2026-11-02 | Design log | Added `docs/DESIGN_LOG.md` as the place for later decisions and production-readiness notes. No behavior changed. |
 | 2026-11-03 | RAGAS and query observability | Added optional RAGAS evaluation and Langfuse export. JSONL query logging is opt-in through `QUERY_LOG_PATH`; no query data is written by default. Added focused evaluator, citation, logging, and HTTP selection coverage; `uv run --group dev python3 -m pytest`: 47 passed. |
 | 2026-11-03 | Historical review documents | Preserved the architecture, code map, production-readiness review, and roadmap from commit `65d0d2c`; marked them as snapshots because their paths predate the `contextly` package reorganization. |
+| 2026-11-27 | Foundation | Recreated a virtualenv carried over from the old project name (INC-001). Added ruff, mypy, and pytest config and a GitHub Actions workflow running all three. mypy found `reset()` leaving a null store (INC-002); the Chroma store now reopens lazily. Archived the historical review docs, folded `SKILLS.md` into `AGENTS.md`, added `docs/VISION.md` and `docs/incidents/`. `uv run pytest`: 47 passed. |
 | 2026-11-03 | Python version selection | Removed the `.python-version` toolchain pin. `pyproject.toml` remains the source of the minimum supported Python version (`>=3.14`). |
