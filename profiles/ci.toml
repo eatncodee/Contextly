@@ -1,0 +1,13 @@
+name = "ci"
+description = "The CI quality gate: BGE embeddings, hybrid retrieval, cross-encoder rerank over 40 candidates. Best quality CI can finish in its time budget."
+
+embedding_provider = "fastembed"
+chunker = "section"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "hybrid"
+reranker = "cross-encoder"
+query_rewrite = "off"
+candidate_k = 40
+top_k = 5
+generator = "extractive"

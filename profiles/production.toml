@@ -1,0 +1,15 @@
+name = "production"
+description = "Best measured ladder profile (parent-child chunking, hybrid retrieval, cross-encoder) plus calibrated abstention at threshold 0.725 chosen on the dev split."
+
+embedding_provider = "fastembed"
+chunker = "parent-child"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "hybrid"
+reranker = "cross-encoder"
+query_rewrite = "off"
+candidate_k = 40
+top_k = 5
+generator = "extractive"
+abstention = "threshold"
+abstain_threshold = 0.725
