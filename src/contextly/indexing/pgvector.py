@@ -43,7 +43,7 @@ class PgVectorStore:
         from pgvector.psycopg import register_vector
 
         try:
-            self._conn = psycopg.connect(self._dsn, connect_timeout=10)
+            self._conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
         except psycopg.OperationalError as exc:
             raise RuntimeError(
                 "Could not open the pgvector database. "
@@ -52,7 +52,6 @@ class PgVectorStore:
         register_vector(self._conn)
         row = self._conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'").fetchone()
         self._iterative_scan = _version(row[0] if row else "0") >= (0, 8)
-        self._conn.autocommit = True
 
     def _open_collection(self) -> None:
         with self._lock:
@@ -253,15 +252,17 @@ class PgVectorStore:
             cursor.executemany(statement, rows)
             self._bump(cursor)
 
-    def delete_source(self, source: str, tenant: str | None = None) -> int:
+    def delete_source(
+        self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> int:
+        where_sql, params = MetadataFilter(source=source, tenant=tenant, groups=groups).to_sql()
         with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
             self._bump(cursor)
             cursor.execute(
-                sql.SQL(
-                    "DELETE FROM {} WHERE metadata->>'source' = %s "
-                    "AND (%s::text IS NULL OR metadata->>'tenant_id' = %s)"
-                ).format(sql.Identifier(self._table)),
-                (source, tenant, tenant),
+                sql.SQL("DELETE FROM {} WHERE {}").format(
+                    sql.Identifier(self._table), sql.SQL(where_sql)
+                ),
+                params,
             )
             return max(cursor.rowcount, 0)
 
@@ -282,8 +283,6 @@ class PgVectorStore:
     def reset(self) -> Path:
         """Drop this collection's table. Other collections in the database stay."""
         with self._lock:
-            with self._conn.cursor() as cursor:
-                self._bump(cursor)
             self._conn.execute(
                 sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(self._table))
             )
@@ -291,6 +290,8 @@ class PgVectorStore:
                 "DELETE FROM contextly_collections WHERE name = %s",
                 (self._table,),
             )
+            with self._conn.cursor() as cursor:
+                self._bump(cursor)
             self._conn.close()
         return Path(f"pgvector:{self.settings.collection_name}")
 
@@ -319,16 +320,20 @@ class PgVectorStore:
             where=sql.SQL("WHERE " + where_sql) if where_sql else sql.SQL(""),
         )
         params: list[object] = [embedding, *where_params, embedding, limit]
+        relaxed = bool(where_sql) and self._iterative_scan
         with self._lock, self._conn.transaction():
             ef_search = int(self.settings.hnsw_search_ef)
             self._conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search}")
-            if where_sql and self._iterative_scan:
+            if relaxed:
                 # Without this, HNSW returns ef_search neighbors and the WHERE
                 # clause filters them afterwards, so a small tenant or ACL slice
                 # can come back short or empty. Iterative scans keep walking the
                 # graph until enough rows pass the filter (pgvector >= 0.8).
                 self._conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
             rows = self._conn.execute(statement, params).fetchall()
+        if relaxed:
+            # relaxed_order does not guarantee distance order; sort in Python.
+            rows = sorted(rows, key=lambda row: float(row[3]) if row[3] is not None else 1.0)
         hits: list[RetrievedChunk] = []
         for chunk_id, document, metadata, distance in rows:
             similarity = 1.0 - float(distance if distance is not None else 1.0)
