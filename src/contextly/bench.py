@@ -21,6 +21,7 @@ from contextly.app import ProductionRAG
 from contextly.config import Settings
 from contextly.domain import RetrievedChunk
 from contextly.evaluation import metrics
+from contextly.evaluation.diagnose import stage_of
 from contextly.evaluation.golden import GoldenItem
 from contextly.generation.generator import declines
 from contextly.indexing.filters import MetadataFilter
@@ -52,6 +53,8 @@ class ItemResult:
     answer: str = ""
     retrieval: dict[str, float] = field(default_factory=dict)
     citations: dict[str, float] = field(default_factory=dict)
+    stage: str = ""
+    candidate_recall: float | None = None
     answer_f1: float | None = None
     faithfulness: float | None = None
     latency_ms: float = 0.0
@@ -178,7 +181,15 @@ def score_item(rag: ProductionRAG, item: GoldenItem) -> ItemResult:
                 result.citations["citation_validity"] = len(cited) / len(result.cited_ids)
             result.answer_f1 = metrics.token_f1(metrics.strip_citations(answer.answer), item.answer)
             result.faithfulness = metrics.lexical_faithfulness(answer.answer, [c.text for c in answer.chunks])
+        pool = metrics.retrieval_scores(answer.candidate_pool, item.evidence)
+        result.candidate_recall = pool.get("recall", 0.0)
+    result.stage = attribute(result)
     return result
+
+
+def attribute(result: ItemResult) -> str:
+    """Name the first stage that lost this item (see `evaluation.diagnose.stage_of`)."""
+    return stage_of(asdict(result))
 
 
 def summarize(items: Sequence[ItemResult]) -> tuple[dict[str, float], dict[str, list[str]]]:
@@ -198,6 +209,7 @@ def summarize(items: Sequence[ItemResult]) -> tuple[dict[str, float], dict[str, 
     summary: dict[str, float] = {}
     for name in ("hit", "recall", "precision", "mrr", "ndcg"):
         summary[f"{name}@k"] = _mean(item.retrieval.get(name, 0.0) for item in answerable)
+    summary["candidate_recall"] = _mean(item.candidate_recall or 0.0 for item in answerable)
     for name in ("citation_support", "citation_recall"):
         summary[name] = _mean(item.citations.get(name, 0.0) for item in answerable)
         summary[f"answered_{name}"] = _mean(item.citations.get(name, 0.0) for item in answered)
@@ -231,6 +243,8 @@ def summarize(items: Sequence[ItemResult]) -> tuple[dict[str, float], dict[str, 
         ],
         "error": [item.id for item in items if item.error],
     }
+    for stage in ("retrieval", "rerank", "refused", "unsupported", "hallucinated"):
+        failures[f"stage:{stage}"] = [item.id for item in items if item.stage == stage]
     return summary, failures
 
 

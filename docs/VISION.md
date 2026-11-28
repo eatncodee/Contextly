@@ -58,4 +58,5 @@ implementation per port, plus its parameters.
 | 9 | CI quality gate: eval on every PR, fail on regression, metrics comment | done |
 | 10 | Agent with memory: LangGraph, RAG as a tool, checkpointed state, agent eval | done |
 | 11 | Docker and compose with pgvector | done |
+| 13 | Autopilot: stage attribution, dev/test config search with Pareto frontier, production log mining into the golden set | done |
 | 12 | Case study and results write-up | planned |

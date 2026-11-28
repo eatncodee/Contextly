@@ -124,6 +124,7 @@ class GenerationResult:
     timings_ms: dict[str, float] = field(default_factory=dict)
     candidates: int = 0
     warnings: list[str] = field(default_factory=list)
+    candidate_pool: list[RetrievedChunk] = field(default_factory=list, repr=False)
 
 
 def _as_int(value: object) -> int:

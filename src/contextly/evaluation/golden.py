@@ -101,23 +101,19 @@ def dataset_fingerprint(path: Path) -> str:
 def stable_split(
     items: list[GoldenItem], test_fraction: float = 0.25, salt: str = "contextly"
 ) -> tuple[list[GoldenItem], list[GoldenItem]]:
-    """Dev/test split that never changes for a given item id and salt.
+    """Dev/test split where each item's side depends only on its own id.
 
-    Within each (answerable, category) stratum items are ordered by a salted
-    hash of their id and the first `test_fraction` go to test, so both halves
-    keep the category mix and adding an item never moves another one.
+    An item goes to test when its salted hash, read as a number in [0, 1),
+    is below `test_fraction`. Adding or removing items therefore never moves
+    another item across the boundary, so questions an earlier search tuned
+    on can never later become held-out test items. The split is stratified
+    only in expectation; the bench reports the actual counts.
     """
-    strata: dict[tuple[bool, str], list[GoldenItem]] = {}
-    for item in items:
-        strata.setdefault((item.answerable, item.category), []).append(item)
     dev: list[GoldenItem] = []
     test: list[GoldenItem] = []
-    for group in strata.values():
-        ordered = sorted(group, key=lambda item: _salted(salt, item.id))
-        cut = round(len(ordered) * test_fraction)
-        test.extend(ordered[:cut])
-        dev.extend(ordered[cut:])
-    return sorted(dev, key=lambda i: _salted(salt, i.id)), sorted(test, key=lambda i: _salted(salt, i.id))
+    for item in sorted(items, key=lambda i: _salted(salt, i.id)):
+        (test if int(_salted(salt, item.id), 16) / 16**64 < test_fraction else dev).append(item)
+    return dev, test
 
 
 def _salted(salt: str, text: str) -> str:

@@ -61,6 +61,7 @@ def answer_question(
         pipeline=stages,
         timings_ms=clock.laps,
         candidates=len(hits),
+        candidate_pool=expand_parents(hits),
     )
 
 
