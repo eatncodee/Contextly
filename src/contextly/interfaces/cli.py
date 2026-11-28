@@ -88,6 +88,9 @@ def main(argv: list[str] | None = None) -> None:
     agent_eval.add_argument("--followups", type=Path, default=Path("evals/k8s/agent_followups.jsonl"))
     agent_eval.add_argument("--out", type=Path, default=Path("results/agent.json"))
 
+    diagnose_cmd = sub.add_parser("diagnose", help="Show which pipeline stage loses each question in a recorded run")
+    diagnose_cmd.add_argument("run", type=Path, help="results/runs/<profile>.json")
+
     calibrate = sub.add_parser("calibrate", help="Sweep abstention thresholds over a recorded bench run")
     calibrate.add_argument("run", type=Path, help="results/runs/<profile>.json")
     calibrate.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"),
@@ -108,6 +111,13 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "components":
         print(json.dumps(_components(), indent=2))
+        return
+    if args.command == "diagnose":
+        from contextly.evaluation.diagnose import diagnose, render
+
+        diagnosis = diagnose(json.loads(args.run.read_text(encoding="utf-8")))
+        print(render(diagnosis, args.run.stem))
+        print(json.dumps(diagnosis, indent=2))
         return
     if args.command == "calibrate":
         from dataclasses import asdict

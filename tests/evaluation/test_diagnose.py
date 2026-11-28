@@ -1,0 +1,35 @@
+"""Stage attribution names the first stage that lost an item."""
+
+from contextly.bench import ItemResult, attribute
+from contextly.evaluation.diagnose import diagnose, render
+
+
+def _item(**kwargs) -> ItemResult:
+    base = {"id": "x", "category": "factual", "difficulty": "easy", "answerable": True}
+    return ItemResult(**{**base, **kwargs})
+
+
+def test_each_stage_is_attributed():
+    assert attribute(_item(candidate_recall=0.0)) == "retrieval"
+    assert attribute(_item(candidate_recall=1.0, retrieval={"hit": 0.0})) == "rerank"
+    assert attribute(_item(candidate_recall=1.0, retrieval={"hit": 1.0}, refused=True)) == "refused"
+    assert attribute(_item(candidate_recall=1.0, retrieval={"hit": 1.0}, citations={"citation_recall": 0.0})) == "unsupported"
+    assert attribute(_item(candidate_recall=1.0, retrieval={"hit": 1.0}, citations={"citation_recall": 1.0})) == "ok"
+    assert attribute(_item(answerable=False, refused=False)) == "hallucinated"
+    assert attribute(_item(answerable=False, refused=True)) == "ok"
+    assert attribute(_item(error="boom")) == "error"
+
+
+def test_report_counts_and_recommends_the_biggest_failure():
+    rows = [
+        {"id": "a", "stage": "retrieval", "category": "multi-hop", "difficulty": "hard"},
+        {"id": "b", "stage": "retrieval", "category": "numeric", "difficulty": "hard"},
+        {"id": "c", "stage": "rerank", "category": "numeric", "difficulty": "easy"},
+        {"id": "d", "stage": "ok", "category": "factual", "difficulty": "easy"},
+    ]
+    report = diagnose(rows)
+    assert report["stages"]["retrieval"] == {"count": 2, "share": 0.5}
+    assert report["by_category"]["numeric"] == {"retrieval": 1, "rerank": 1}
+    assert report["examples"]["retrieval"] == ["a", "b"]
+    assert "candidate pool" in report["next_step"]
+    assert "| retrieval | 2 | 50.0% |" in render(report, "p")
