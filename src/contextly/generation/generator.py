@@ -153,7 +153,10 @@ def format_context(chunks: list[RetrievedChunk], style: str = "plain") -> str:
         body = chunk.text
         while _FENCE.search(body):
             body = _FENCE.sub("", body)
-        cite = chunk.citation.replace('"', "'")
+        cite = chunk.citation
+        while _FENCE.search(cite):
+            cite = _FENCE.sub("", cite)
+        cite = cite.replace('"', "'").replace("<", "&lt;").replace(">", "&gt;")
         blocks.append(f'<document cite="[{cite}]">\n{body}\n</document>')
     return "\n\n".join(blocks)
 

@@ -56,6 +56,10 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
     if keys is None:
         logger.warning("API_KEYS_FILE is not set: every request runs as the anonymous public tenant")
     limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 60, capacity=rag.settings.rate_limit_per_minute)
+    # Bodies are parsed before the per-key limit runs, so requests that will
+    # fail auth get a cheap per-IP bucket here first. Valid keys skip it; their
+    # per-key bucket in `principal` still applies after auth.
+    pre_limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 60, capacity=rag.settings.rate_limit_per_minute)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -64,6 +68,10 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > rag.settings.max_upload_bytes:
             return JSONResponse({"detail": "request body too large"}, status_code=413, headers={"x-request-id": request_id})
+        address = f"ip:{request.client.host if request.client else 'unknown'}"
+        unauthenticated = keys is None or keys.resolve(request.headers.get("x-api-key")) is None
+        if unauthenticated and not pre_limiter.allow(address):
+            return JSONResponse({"detail": "rate limit exceeded"}, status_code=429, headers={"x-request-id": request_id})
         response = await call_next(request)
         response.headers["x-request-id"] = request_id
         return response
@@ -118,7 +126,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         if len(content) > rag.settings.max_upload_bytes:
             raise HTTPException(status_code=413, detail="file too large")
         groups = [part.strip().lower() for part in acl.split(",") if part.strip()] or [PUBLIC_ACL]
-        if keys is not None and caller.groups and not set(groups) <= {PUBLIC_ACL, *caller.groups}:
+        if keys is not None and not set(groups) <= {PUBLIC_ACL, *caller.groups}:
             raise HTTPException(status_code=403, detail="acl may only name your own groups or *")
         try:
             with tempfile.TemporaryDirectory() as tmp:
