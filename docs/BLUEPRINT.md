@@ -500,6 +500,35 @@ and `results/RESULTS.md`. Per-item details and failure lists
 regression, and posts the comparison as a PR comment.
 `--update-baseline` records an intended change.
 
+## Autopilot: diagnose, optimize, learn from traffic
+
+**Stage attribution.** The pipeline keeps its pre-rerank candidate pool.
+Every benchmarked item gets the first stage that lost it: `retrieval` (no
+candidate holds the evidence), `rerank` (a candidate does, the top-k does
+not), `refused`, `unsupported` (answered without citing the evidence),
+`hallucinated` (answered an unanswerable question), or `ok`. Bench reports
+`candidate_recall` and per-stage failure lists. `contextly diagnose
+results/runs/<profile>.json` tabulates them by category and difficulty and
+names the next change to try.
+
+**Optimizer.** `contextly optimize` searches retriever × reranker ×
+candidate pool × top-k × chunking (162 configurations by default) with
+successive halving (η = 3) on the dev split of `stable_split` (75 %,
+stratified by answerable and category, keyed on a salted hash of each id so
+it never shifts). Configurations sharing an index share one sandbox, one
+BM25 index, and one cross-encoder. Finalists form a quality / p50-latency
+Pareto frontier. The winner is scored once on the 25 % test split the search
+never touched, and the report carries the generalization gap. Output:
+`results/optimize.json` and `profiles/optimized.toml`.
+
+**Learning from traffic.** `contextly mine-logs QUERY_LOG` keeps refusals,
+low-confidence answers (top score below `--low-score`), answers that cited
+nothing, and answers the citation guard retried or replaced. Repeats merge
+and the queue is ordered by frequency, with the top passage as suggested
+evidence. Re-mining keeps reviewer decisions. `contextly promote` appends
+reviewed entries (`answerable` with `gold_answer` and `evidence`, or
+`unanswerable`) as `P-*` golden items after the validator proves their quotes.
+
 ## Observability
 
 Every answer carries `pipeline` (profile, each stage's implementation, the

@@ -15,6 +15,10 @@ the numbers fails CI.
   filter, API keys, rate limits, per-request token and cost budgets, retries
   with jitter, a circuit breaker, TTL sandboxes for eval runs, structured
   query audit logs, and a regression gate in CI.
+- **Autopilot.** It says *where* each question is lost (retrieval, rerank,
+  refusal, citation), searches 162 pipeline configurations with successive
+  halving on a dev split and reports the winner on held-out questions, and
+  mines production query logs into a review queue that grows the golden set.
 - **Agent with memory.** A LangGraph research agent that splits compound
   questions, resolves follow-ups from durable SQLite memory, and declines the
   parts the documents do not cover.
@@ -70,6 +74,9 @@ uv run contextly --profile profiles/production.toml ingest evals/k8s/corpus
 uv run contextly --profile profiles/production.toml query "What does a DaemonSet guarantee?"
 uv run contextly ask "What is a PodDisruptionBudget? How does it differ from a StatefulSet's maxUnavailable?"
 uv run contextly bench profiles/ladder/*.toml                  # reproduce the results table
+uv run contextly diagnose results/runs/09-cross-encoder-k40.json # where questions are lost
+uv run contextly optimize                                      # search configs, verify on held-out items
+uv run contextly mine-logs logs/queries.jsonl                  # production gaps -> review queue
 uv run contextly serve                                         # HTTP API + chat page on :8000
 ```
 
