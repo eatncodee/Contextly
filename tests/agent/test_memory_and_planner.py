@@ -39,6 +39,10 @@ def test_planner_splits_compound_messages_and_resolves_pronouns():
     history = [Turn("user", "What is a DaemonSet used for?", []), Turn("assistant", "...", [])]
     (resolved,) = planner.plan("How do I stop it from running on some nodes?", history)
     assert "daemonset" in resolved.lower()
+    cited = [Turn("user", "How many days a week can employees work remotely?", []),
+             Turn("assistant", "Three days.", [{"section_title": "Remote Work"}])]
+    (follow_up,) = planner.plan("What are its core hours?", cited)
+    assert follow_up == "What are its core hours (about: Remote Work)?"
     assert planner.plan("How do I stop it from running on some nodes?", []) == [
         "How do I stop it from running on some nodes?"
     ]

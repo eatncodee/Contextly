@@ -41,7 +41,7 @@ class AgentState(TypedDict, total=False):
     run_id: str
     thread_id: str
     message: str
-    history: list[dict]
+    history: list[dict]  # role, content, citations
     questions: list[str]
     cursor: int
     findings: list[Finding]
@@ -113,12 +113,12 @@ class ResearchAgent:
 
     def _load_memory(self, state: AgentState) -> AgentState:
         turns = self.memory.history(state["thread_id"], state["principal"].tenant)
-        return {"history": [{"role": t.role, "content": t.content} for t in turns], "trace": [*state["trace"], f"memory: {len(turns)} turns"]}
+        return {"history": [{"role": t.role, "content": t.content, "citations": t.citations} for t in turns], "trace": [*state["trace"], f"memory: {len(turns)} turns"]}
 
     def _plan(self, state: AgentState) -> AgentState:
         from contextly.agent.memory import Turn
 
-        history = [Turn(item["role"], item["content"], []) for item in state.get("history", [])]
+        history = [Turn(item["role"], item["content"], item.get("citations", [])) for item in state.get("history", [])]
         questions = self.planner.plan(state["message"], history)
         self._persist(state, "running", [*state["trace"], f"plan: {questions}"])
         return {"questions": questions, "cursor": 0, "findings": [], "tokens": 0,

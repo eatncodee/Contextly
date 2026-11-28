@@ -40,16 +40,15 @@ class HeuristicPlanner:
     def plan(self, message: str, history: Sequence[Turn]) -> list[str]:
         parts = [part.strip(" ?.") for part in _SPLIT.split(message.strip()) if content_tokens(part)]
         parts = parts[: self.max_parts] or [message.strip()]
-        previous = _last_user_question(history)
-        resolved = [self._resolve(part, previous) for part in parts]
+        topic = _topic(history)
+        resolved = [self._resolve(part, topic) for part in parts]
         return [part if part.endswith("?") else f"{part}?" for part in resolved]
 
     @staticmethod
-    def _resolve(question: str, previous: str | None) -> str:
-        if previous is None or not (_ANAPHORA & set(tokenize(question))):
+    def _resolve(question: str, topic: str | None) -> str:
+        if topic is None or not (_ANAPHORA & set(tokenize(question))):
             return question
-        subject = " ".join(content_tokens(previous)[:6])
-        return f"{question} (about: {subject})"
+        return f"{question} (about: {topic})"
 
 
 class GeminiPlanner:
@@ -79,10 +78,22 @@ class GeminiPlanner:
         return questions or self._fallback.plan(message, history)
 
 
-def _last_user_question(history: Sequence[Turn]) -> str | None:
+def _topic(history: Sequence[Turn]) -> str | None:
+    """What a pronoun most likely points at: the section the last answer cited.
+
+    A section title names the subject without repeating the previous
+    question's other words, which would pull retrieval back to the old
+    answer. Without a cited answer, fall back to the previous question's
+    three most specific words.
+    """
     for turn in reversed(history):
+        if turn.role == "assistant" and turn.citations:
+            title = str(turn.citations[0].get("section_title") or "").strip()
+            if title and title.lower() != "document":
+                return title
         if turn.role == "user":
-            return turn.content
+            words = sorted(content_tokens(turn.content), key=len, reverse=True)[:3]
+            return " ".join(words) or None
     return None
 
 
