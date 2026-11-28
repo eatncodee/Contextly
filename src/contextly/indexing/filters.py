@@ -18,6 +18,8 @@ class MetadataFilter:
     section_level_max: int | None = None
     page_min: int | None = None
     page_max: int | None = None
+    tenant: str | None = None
+    groups: tuple[str, ...] | None = None
 
     def is_empty(self) -> bool:
         return self.to_where() is None
@@ -41,6 +43,11 @@ class MetadataFilter:
             clauses.append({"page_start": {"$gte": self.page_min}})
         if self.page_max is not None:
             clauses.append({"page_end": {"$lte": self.page_max}})
+        if self.tenant is not None:
+            clauses.append({"tenant_id": self.tenant})
+        if self.groups is not None:
+            allowed = [{"acl": {"$contains": group}} for group in _acl_terms(self.groups)]
+            clauses.append(allowed[0] if len(allowed) == 1 else {"$or": allowed})
         if not clauses:
             return None
         if len(clauses) == 1:
@@ -73,6 +80,12 @@ class MetadataFilter:
         if self.page_max is not None:
             clauses.append("(metadata->>'page_end')::int <= %s")
             params.append(self.page_max)
+        if self.tenant is not None:
+            clauses.append("metadata->>'tenant_id' = %s")
+            params.append(self.tenant)
+        if self.groups is not None:
+            clauses.append("metadata->'acl' ?| %s")
+            params.append(_acl_terms(self.groups))
         if not clauses:
             return "", []
         return " AND ".join(clauses), params
@@ -93,7 +106,19 @@ class MetadataFilter:
             raw["page_min"] = self.page_min
         if self.page_max is not None:
             raw["page_max"] = self.page_max
+        if self.tenant is not None:
+            raw["tenant"] = self.tenant
+        if self.groups is not None:
+            raw["groups"] = list(self.groups)
         return raw
+
+
+PUBLIC_ACL = "*"
+
+
+def _acl_terms(groups: tuple[str, ...]) -> list[str]:
+    """A chunk is visible when its ACL holds `*` or any of the caller's groups."""
+    return sorted({PUBLIC_ACL, *(group.strip().lower() for group in groups if group.strip())})
 
 
 def parse_filter_expression(expression: str) -> MetadataFilter:

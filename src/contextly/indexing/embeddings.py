@@ -69,6 +69,7 @@ class GeminiEmbedder:
 
         self.dim = settings.embedding_dim_gemini
         self._model = settings.embedding_model
+        self.model_name = settings.embedding_model
         self._types = types
         self._client = genai.Client(api_key=settings.gemini_api_key)
 
@@ -133,7 +134,12 @@ EMBEDDERS.register("gemini", lambda settings: GeminiEmbedder(settings))
 
 
 def build_embedder(settings: Settings) -> Embedder:
-    return EMBEDDERS.build(settings.resolved_embedding_provider(), settings)
+    embedder = EMBEDDERS.build(settings.resolved_embedding_provider(), settings)
+    if settings.embedding_cache_path is None:
+        return embedder
+    from contextly.indexing.cache import CachedEmbedder
+
+    return CachedEmbedder(embedder, settings.embedding_cache_path)
 
 
 def _normalize(vector: list[float]) -> list[float]:

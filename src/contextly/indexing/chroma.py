@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -93,14 +95,38 @@ class ChromaStore:
     def index_metadata(self) -> dict:
         return dict(self.collection.metadata or {})
 
+    def revision(self) -> int:
+        try:
+            return int(self._revision_file().read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            return 0
+
+    def _bump(self) -> None:
+        path = self._revision_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path.with_suffix(".lock"), "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = self.revision()
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(str(current + 1), encoding="utf-8")
+            os.replace(tmp, path)
+
+    def _revision_file(self) -> Path:
+        # Beside the index directory, not in it, so `reset` cannot rewind the counter.
+        root = Path(self.settings.chroma_path)
+        return root.with_name(f".{root.name}.{self.settings.collection_name}.revision")
+
     def count(self) -> int:
         return int(self.collection.count())
 
-    def list_sources(self) -> list[dict[str, str | int]]:
-        """Group stored chunks by source file. Used by the chat UI library."""
+    def list_sources(
+        self, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> list[dict[str, str | int]]:
+        """Group stored chunks by source file, under the same tenant/ACL predicate as search."""
         if self.count() == 0:
             return []
-        result = self.collection.get(include=["metadatas"])
+        where = MetadataFilter(tenant=tenant, groups=groups).to_where()
+        result = self.collection.get(where=where, include=["metadatas"])
         grouped: dict[str, dict[str, str | int]] = {}
         for meta in result.get("metadatas") or []:
             if not meta:
@@ -133,12 +159,18 @@ class ChromaStore:
             metadatas=[chunk.metadata for chunk in chunks],
             embeddings=embeddings,
         )
+        self._bump()
 
-    def delete_source(self, source: str) -> None:
-        existing = self.collection.get(where={"source": source})
+    def delete_source(
+        self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> int:
+        where = MetadataFilter(source=source, tenant=tenant, groups=groups).to_where()
+        existing = self.collection.get(where=where)
         ids = existing.get("ids") or []
         if ids:
             self.collection.delete(ids=ids)
+            self._bump()
+        return len(ids)
 
     def reset(self) -> Path:
         """Delete the on-disk Chroma directory. The next call reopens an empty HNSW index."""
@@ -148,6 +180,7 @@ class ChromaStore:
         _release_chroma_clients()
         if path.exists():
             shutil.rmtree(path)
+        self._bump()
         return path
 
     def search(

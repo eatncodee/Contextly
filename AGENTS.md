@@ -37,7 +37,9 @@ Dependencies point downward. Do not import a layer from a layer below it.
 - `ingestion/` covers loading and chunking. `ingest_path` is the write path.
 - `generation/` covers query rewrite, rerank, grounded generation, and the query pipeline.
 - `evaluation/` has the evaluators.
-- `compare.py` is the chunker comparison harness.
+- `resilience.py` (retry, breaker, budget, rate limit), `sandbox.py` (TTL environments), and `security.py` (principals, tenant scoping) are cross-cutting helpers.
+- `compare.py` is the legacy chunker harness; `bench.py` and `gate.py` run the golden-set benchmark and the CI gate.
+- `agent/` is the LangGraph research agent. It sits above `app.py` and calls `ProductionRAG` only.
 - `app.py` holds `ProductionRAG`, the only object the interfaces construct.
 - `interfaces/` has the CLI, HTTP API, and chat page.
 - `tests/` mirrors the packages.
@@ -52,12 +54,22 @@ uv run pytest
 uv run contextly ingest examples/corpus
 uv run contextly query "How long do customers have to request a refund?"
 uv run contextly eval examples/eval_set.json
+uv run contextly golden-check
+uv run contextly bench profiles/ladder/*.toml
+uv run contextly gate
+uv run contextly ask "What is a DaemonSet? How do I limit it to some nodes?"
 uv run contextly components
 uv run contextly --profile profiles/baseline.toml query "..."
 ```
 
 Set `EMBEDDING_PROVIDER=local-hash` to keep a run offline when a Gemini key
 is present.
+
+## Evaluation rules
+
+- `evals/k8s/golden.jsonl` evidence must stay verbatim; `golden-check` runs in CI.
+- A retrieval, chunking, reranking, or prompt change runs `bench` and records the ledger row.
+- If the gate fails, fix the regression or update the baseline in the same PR, with the reason in the PR description.
 
 ## Workflow
 

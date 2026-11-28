@@ -98,13 +98,15 @@ def run_benchmark(
     ttl_seconds: float = 3600,
     sandbox_root: Path = DEFAULT_ROOT,
     progress: Callable[[str], None] | None = None,
+    on_run: Callable[[ProfileRun], None] | None = None,
 ) -> list[ProfileRun]:
+    """Score every profile. `on_run` fires as each profile finishes, so callers can checkpoint."""
     groups: dict[tuple[object, ...], list[Settings]] = defaultdict(list)
     for settings in profiles:
         groups[index_key(settings)].append(settings)
     runs: list[ProfileRun] = []
     for members in groups.values():
-        runs.extend(_run_group(members, corpus, items, ttl_seconds, sandbox_root, progress))
+        runs.extend(_run_group(members, corpus, items, ttl_seconds, sandbox_root, progress, on_run))
     return runs
 
 
@@ -115,6 +117,7 @@ def _run_group(
     ttl_seconds: float,
     sandbox_root: Path,
     progress: Callable[[str], None] | None,
+    on_run: Callable[[ProfileRun], None] | None = None,
 ) -> list[ProfileRun]:
     holder: dict[str, ProductionRAG] = {}
     runs: list[ProfileRun] = []
@@ -138,6 +141,8 @@ def _run_group(
             )
             run.summary, run.failures = summarize(run.items)
             runs.append(run)
+            if on_run:
+                on_run(run)
             if progress:
                 progress(f"{run.profile}: quality {run.summary.get('quality', 0):.3f}")
     return runs
@@ -177,32 +182,45 @@ def score_item(rag: ProductionRAG, item: GoldenItem) -> ItemResult:
 
 
 def summarize(items: Sequence[ItemResult]) -> tuple[dict[str, float], dict[str, list[str]]]:
-    ok = [item for item in items if item.error is None]
-    answerable = [item for item in ok if item.answerable]
-    unanswerable = [item for item in ok if not item.answerable]
-    answered = [item for item in answerable if not item.refused]
+    """Aggregate item results. Every item counts in every denominator.
+
+    An item that raised counts as a miss (and, if unanswerable, as not
+    refused), so a pipeline cannot raise its score by crashing on hard
+    questions. Answer F1 and citation support/recall average over *all*
+    answerable items with a refusal scoring 0, so refusing cannot raise them
+    either; the `answered_*` variants show the same metrics over answered
+    items only. Refusal accuracy is reported per unanswerable kind and is
+    omitted when a slice holds no unanswerable item.
+    """
+    answerable = [item for item in items if item.answerable]
+    unanswerable = [item for item in items if not item.answerable]
+    answered = [item for item in answerable if not item.refused and item.error is None]
     summary: dict[str, float] = {}
     for name in ("hit", "recall", "precision", "mrr", "ndcg"):
         summary[f"{name}@k"] = _mean(item.retrieval.get(name, 0.0) for item in answerable)
-    for name in ("citation_validity", "citation_support", "citation_recall"):
-        summary[name] = _mean(item.citations.get(name, 0.0) for item in answered)
-    summary["answer_f1"] = _mean(item.answer_f1 or 0.0 for item in answered)
+    for name in ("citation_support", "citation_recall"):
+        summary[name] = _mean(item.citations.get(name, 0.0) for item in answerable)
+        summary[f"answered_{name}"] = _mean(item.citations.get(name, 0.0) for item in answered)
+    summary["citation_validity"] = _mean(item.citations.get("citation_validity", 0.0) for item in answered)
+    summary["answer_f1"] = _mean(item.answer_f1 or 0.0 for item in answerable)
+    summary["answered_f1"] = _mean(item.answer_f1 or 0.0 for item in answered)
     summary["faithfulness"] = _mean(item.faithfulness or 0.0 for item in answered)
     summary["false_refusal_rate"] = (len(answerable) - len(answered)) / len(answerable) if answerable else 0.0
-    summary["refusal_accuracy"] = _mean(1.0 if item.refused else 0.0 for item in unanswerable)
-    summary["error_rate"] = (len(items) - len(ok)) / len(items) if items else 0.0
-    latencies = [item.latency_ms for item in ok]
+    declined = [item for item in unanswerable if item.refused and item.error is None]
+    if unanswerable:
+        summary["refusal_accuracy"] = len(declined) / len(unanswerable)
+    for kind in ("out-of-scope", "near-miss"):
+        group = [item for item in unanswerable if item.category == kind]
+        if group:
+            summary[f"refusal_accuracy_{kind.replace('-', '_')}"] = sum(i.refused and i.error is None for i in group) / len(group)
+    summary["error_rate"] = sum(item.error is not None for item in items) / len(items) if items else 0.0
+    latencies = [item.latency_ms for item in items if item.error is None]
     summary["latency_p50_ms"] = metrics.percentile(latencies, 50)
     summary["latency_p95_ms"] = metrics.percentile(latencies, 95)
-    summary["quality"] = _mean(
-        [
-            summary["recall@k"],
-            summary["mrr@k"],
-            summary["citation_support"] * (1 - summary["false_refusal_rate"]),
-            summary["answer_f1"],
-            summary["refusal_accuracy"],
-        ]
-    )
+    parts = [summary["recall@k"], summary["mrr@k"], summary["citation_support"], summary["answer_f1"]]
+    if "refusal_accuracy" in summary:
+        parts.append(summary["refusal_accuracy"])
+    summary["quality"] = _mean(parts)
     summary = {key: round(value, 4) for key, value in summary.items()}
     failures = {
         "retrieval_miss": [item.id for item in answerable if not item.retrieval.get("hit")],
@@ -273,7 +291,9 @@ HEADLINE = (
     ("citation_support", "Cite support"),
     ("answer_f1", "Answer F1"),
     ("refusal_accuracy", "Refusal acc"),
+    ("refusal_accuracy_near_miss", "Near-miss refusal"),
     ("false_refusal_rate", "False refusal"),
+    ("error_rate", "Errors"),
     ("latency_p50_ms", "p50 ms"),
 )
 

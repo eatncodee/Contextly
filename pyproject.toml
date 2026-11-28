@@ -28,6 +28,9 @@ monitoring = ["ragas>=0.2.15,<0.3", "langfuse>=4.7.0"]
 local = [
     "fastembed>=0.9.1",
 ]
+agent = [
+    "langgraph>=1.2.19",
+]
 
 [project.scripts]
 contextly = "contextly:main"

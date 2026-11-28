@@ -571,6 +571,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+agent = [
+    { name = "langgraph" },
+]
 local = [
     { name = "fastembed" },
 ]
@@ -601,6 +604,7 @@ requires-dist = [
     { name = "google-genai", specifier = ">=2.29.0" },
     { name = "langfuse", marker = "extra == 'monitoring'", specifier = ">=4.7.0" },
     { name = "langfuse", marker = "extra == 'observability'", specifier = ">=4.7.0" },
+    { name = "langgraph", marker = "extra == 'agent'", specifier = ">=1.2.19" },
     { name = "openai", specifier = ">=3.28.0" },
     { name = "pgvector", specifier = ">=0.5.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
@@ -612,7 +616,7 @@ requires-dist = [
     { name = "ragas", marker = "extra == 'ragas'", specifier = ">=0.2.15,<0.3" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
-provides-extras = ["ragas", "observability", "monitoring", "local"]
+provides-extras = ["ragas", "observability", "monitoring", "local", "agent"]
 
 [package.metadata.requires-dev]
 dev = [

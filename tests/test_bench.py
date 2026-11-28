@@ -58,3 +58,35 @@ def test_ledger_upserts_by_profile_and_renders(tmp_path: Path):
     assert merged[0]["metrics"]["quality"] == 0.7
     table = render_markdown(merged)
     assert table.index("`a`") < table.index("`b`")
+
+
+def test_refusing_everything_cannot_beat_answering():
+    from contextly.bench import ItemResult, summarize
+
+    def answered(i):
+        return ItemResult(id=f"a{i}", category="factual", difficulty="easy", answerable=True,
+                          retrieval={"hit": 1.0, "recall": 1.0, "mrr": 1.0}, answer_f1=0.6,
+                          citations={"citation_support": 1.0, "citation_recall": 1.0, "citation_validity": 1.0})
+
+    def refused(i):
+        return ItemResult(id=f"a{i}", category="factual", difficulty="easy", answerable=True, refused=True,
+                          retrieval={"hit": 1.0, "recall": 1.0, "mrr": 1.0})
+
+    declines = [ItemResult(id=f"u{i}", category="near-miss", difficulty="", answerable=False, refused=True) for i in range(2)]
+    honest, _ = summarize([answered(i) for i in range(4)] + declines)
+    lazy, _ = summarize([refused(i) for i in range(4)] + declines)
+    assert lazy["quality"] < honest["quality"]
+    assert lazy["answer_f1"] == 0.0 and lazy["citation_support"] == 0.0
+    assert honest["refusal_accuracy_near_miss"] == 1.0
+
+
+def test_errors_count_as_misses_and_refusal_accuracy_needs_unanswerables():
+    from contextly.bench import ItemResult, summarize
+
+    good = ItemResult(id="a", category="f", difficulty="", answerable=True, retrieval={"hit": 1.0, "recall": 1.0, "mrr": 1.0})
+    crashed = ItemResult(id="b", category="f", difficulty="", answerable=True, error="Boom: x")
+    summary, failures = summarize([good, crashed])
+    assert summary["recall@k"] == 0.5
+    assert summary["error_rate"] == 0.5
+    assert "refusal_accuracy" not in summary
+    assert failures["error"] == ["b"]

@@ -35,3 +35,20 @@ def test_sweep_removes_only_expired_sandboxes(tmp_path: Path):
     assert sweep(tmp_path, clock=lambda: 1030.0) == []
     assert sweep(tmp_path, clock=lambda: 1061.0) == [box.id]
     assert not box.path.exists()
+
+
+def test_an_open_sandbox_is_renewed_and_survives_a_concurrent_sweep(tmp_path: Path):
+    now = [0.0]
+    with sandbox(ttl_seconds=2, root=tmp_path, clock=lambda: now[0]) as box:
+        now[0] = 100.0
+        import json
+        import time
+
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            expires = json.loads((box.path / "sandbox.json").read_text())["expires_at"]
+            if expires > 100:
+                break
+            time.sleep(0.1)
+        assert sweep(tmp_path, clock=lambda: 101.0) == []
+        assert box.path.exists()

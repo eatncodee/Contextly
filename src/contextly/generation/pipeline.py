@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 
 from contextly.domain import Citation, GenerationResult, RetrievedChunk
-from contextly.generation.generator import Generator
+from contextly.generation.abstain import AbstentionPolicy
+from contextly.generation.generator import NO_INFORMATION, GeneratedAnswer, Generator
 from contextly.generation.reranker import Reranker
 from contextly.generation.rewrite import QueryRewriter
 from contextly.indexing.filters import MetadataFilter
@@ -22,21 +24,30 @@ def answer_question(
     candidate_k: int = 20,
     rewriter: QueryRewriter | None = None,
     pipeline: dict[str, str] | None = None,
+    abstention: AbstentionPolicy | None = None,
 ) -> GenerationResult:
     filters = filters or MetadataFilter()
+    clock = _Stopwatch()
     variants = rewriter.rewrite(question) if rewriter is not None else [question]
     if not variants:
         variants = [question]
+    clock.lap("rewrite")
     hits = _retrieve_variants(retriever, variants, filters, candidate_k)
+    clock.lap("retrieve")
     ranked = expand_parents(reranker.rerank(question, hits, top_k=top_k))
-    generated = generator.generate(question, ranked)
+    clock.lap("rerank")
+    if abstention is not None and abstention.should_abstain(question, ranked):
+        generated = GeneratedAnswer(NO_INFORMATION, [], meta={"guard": f"abstained:{abstention.name}"})
+    else:
+        generated = generator.generate(question, ranked)
+    clock.lap("generate")
     by_id = {chunk.id: chunk for chunk in ranked}
     citations = [
         Citation.from_chunk(by_id[chunk_id])
         for chunk_id in generated.used_ids
         if chunk_id in by_id
     ]
-    stages = dict(pipeline or {})
+    stages = {**(pipeline or {}), **generated.meta}
     if generated.prompt:
         stages["prompt"] = generated.prompt
     return GenerationResult(
@@ -48,6 +59,8 @@ def answer_question(
         rewrites=variants,
         citations=citations,
         pipeline=stages,
+        timings_ms=clock.laps,
+        candidates=len(hits),
     )
 
 
@@ -87,3 +100,15 @@ def _retrieve_variants(
                 best[hit.id] = hit
     ranked = sorted((best[chunk_id] for chunk_id in order), key=lambda hit: hit.score, reverse=True)
     return ranked[:candidate_k]
+
+
+class _Stopwatch:
+    def __init__(self) -> None:
+        self.laps: dict[str, float] = {}
+        self._start = self._last = time.perf_counter()
+
+    def lap(self, stage: str) -> None:
+        now = time.perf_counter()
+        self.laps[stage] = round((now - self._last) * 1000, 3)
+        self.laps["total"] = round((now - self._start) * 1000, 3)
+        self._last = now

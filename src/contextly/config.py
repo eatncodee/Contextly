@@ -63,9 +63,28 @@ class Settings:
     retriever: str = "dense"
     reranker: str = "hybrid"
     generator: str = "auto"
-    answer_prompt: str = "answer@v1"
+    answer_prompt: str = "answer@v2"
     rewrite_prompt: str = "rewrite@v1"
     rrf_k: int = 60
+    embedding_cache_path: Path | None = None
+    agent_planner: str = "auto"
+    agent_max_steps: int = 4
+    agent_memory_path: Path = Path(".contextly/agent.db")
+    stale_after_days: int = 365
+    api_keys_file: Path | None = None
+    rate_limit_per_minute: int = 60
+    max_upload_bytes: int = 20_000_000
+    abstention: str = "none"
+    abstain_threshold: float = 0.0
+    llm_timeout_s: float = 20.0
+    llm_max_attempts: int = 3
+    breaker_failures: int = 5
+    breaker_reset_s: float = 30.0
+    max_output_tokens: int = 512
+    max_request_tokens: int | None = 12000
+    max_request_cost_usd: float | None = 0.02
+    input_cost_per_mtok: float = 0.30
+    output_cost_per_mtok: float = 2.50
     local_embedding_model: str = "BAAI/bge-small-en-v1.5"
     cross_encoder_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     model_cache_dir: Path = Path.home() / ".cache" / "contextly" / "models"
@@ -107,7 +126,16 @@ class Settings:
             retriever=os.getenv("RETRIEVER", "dense").strip().lower() or "dense",
             reranker=os.getenv("RERANKER", "hybrid").strip().lower() or "hybrid",
             generator=os.getenv("GENERATOR", "auto").strip().lower() or "auto",
-            answer_prompt=os.getenv("ANSWER_PROMPT", "answer@v1").strip() or "answer@v1",
+            answer_prompt=os.getenv("ANSWER_PROMPT", "answer@v2").strip() or "answer@v2",
+            abstention=os.getenv("ABSTENTION", "none").strip().lower() or "none",
+            stale_after_days=_env_int("STALE_AFTER_DAYS", 365),
+            embedding_cache_path=Path(os.environ["EMBEDDING_CACHE_PATH"]) if os.getenv("EMBEDDING_CACHE_PATH") else None,
+            api_keys_file=Path(os.environ["API_KEYS_FILE"]) if os.getenv("API_KEYS_FILE") else None,
+            rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 60),
+            max_upload_bytes=_env_int("MAX_UPLOAD_BYTES", 20_000_000),
+            abstain_threshold=float(os.getenv("ABSTAIN_THRESHOLD", "0") or 0),
+            max_request_tokens=_env_int("MAX_REQUEST_TOKENS", 12000),
+            max_request_cost_usd=float(os.getenv("MAX_REQUEST_COST_USD", "0.02") or 0.02),
             parent_chunk_size=_env_int("PARENT_CHUNK_SIZE", 2000),
             child_chunk_size=_env_int("CHILD_CHUNK_SIZE", 400),
             child_chunk_overlap=_env_int("CHILD_CHUNK_OVERLAP", 50),
@@ -137,7 +165,7 @@ class Settings:
             raise ValueError(f"Profile {path} sets unknown settings: {', '.join(unknown)}")
         coerced: dict[str, Any] = {}
         for key, value in overrides.items():
-            if key in {"chroma_path", "query_log_path", "model_cache_dir"} and value is not None:
+            if key in {"chroma_path", "query_log_path", "model_cache_dir", "api_keys_file", "agent_memory_path", "embedding_cache_path"} and value is not None:
                 value = Path(value)
             coerced[key] = value
         return replace(self, **coerced)

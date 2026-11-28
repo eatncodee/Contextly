@@ -107,6 +107,8 @@ class IngestReport:
     chunks_written: int
     embedding_provider: str
     chunker: str = "section"
+    tenant: str = "public"
+    failed: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -119,6 +121,9 @@ class GenerationResult:
     rewrites: list[str] = field(default_factory=list)
     citations: list[Citation] = field(default_factory=list)
     pipeline: dict[str, str] = field(default_factory=dict)
+    timings_ms: dict[str, float] = field(default_factory=dict)
+    candidates: int = 0
+    warnings: list[str] = field(default_factory=list)
 
 
 def _as_int(value: object) -> int:

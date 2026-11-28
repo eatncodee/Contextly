@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,8 @@ def main(argv: list[str] | None = None) -> None:
     ingest = sub.add_parser("ingest", help="Chunk a file or directory and write the ANN index")
     ingest.add_argument("path", type=Path)
     ingest.add_argument("--chunker", help="fixed, fixed-overlap, section, recursive, semantic, parent-child, agentic")
+    ingest.add_argument("--tenant", default="public", help="Tenant that owns these documents")
+    ingest.add_argument("--acl", default="*", help="Comma-separated groups allowed to read them (* = whole tenant)")
 
     query = sub.add_parser("query", help="Filter, search, rerank, and answer")
     query.add_argument("question")
@@ -30,6 +33,8 @@ def main(argv: list[str] | None = None) -> None:
     query.add_argument("--file-type")
     query.add_argument("--top-k", type=int)
     query.add_argument("--rewrite", choices=("off", "heuristic", "gemini"))
+    query.add_argument("--tenant", help="Answer as this tenant (default: operator view of every tenant)")
+    query.add_argument("--groups", default="", help="Comma-separated ACL groups for --tenant")
 
     evaluate = sub.add_parser("eval", help="Run questions from a JSON dataset and score them")
     evaluate.add_argument("dataset", type=Path)
@@ -60,6 +65,33 @@ def main(argv: list[str] | None = None) -> None:
     bench.add_argument("--limit", type=int, help="Score only the first N golden items")
     bench.add_argument("--ttl", type=float, default=3600, help="Sandbox time-to-live in seconds")
     bench.add_argument("--no-record", action="store_true", help="Print results without writing the ledger")
+    bench.add_argument("--resume", action="store_true", help="Skip profiles already recorded for this dataset")
+
+    gate = sub.add_parser("gate", help="Fail when the golden-set metrics regress against the baseline")
+    gate.add_argument("--profile-file", type=Path, default=Path("profiles/ci.toml"))
+    gate.add_argument("--baseline", type=Path, default=Path("results/baseline.json"))
+    gate.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
+    gate.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
+    gate.add_argument("--tolerance", type=float, default=0.02)
+    gate.add_argument("--report", type=Path, help="Write the Markdown comparison here")
+    gate.add_argument("--update-baseline", action="store_true")
+
+    ask = sub.add_parser("ask", help="Ask the research agent; pass --thread to continue a conversation")
+    ask.add_argument("message")
+    ask.add_argument("--thread", help="Conversation id from a previous answer")
+    ask.add_argument("--tenant", default="public", help="Tenant whose documents the agent may read")
+    ask.add_argument("--groups", default="", help="Comma-separated ACL groups")
+
+    agent_eval = sub.add_parser("agent-eval", help="Score the agent on compound, mixed, and follow-up tasks")
+    agent_eval.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
+    agent_eval.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
+    agent_eval.add_argument("--followups", type=Path, default=Path("evals/k8s/agent_followups.jsonl"))
+    agent_eval.add_argument("--out", type=Path, default=Path("results/agent.json"))
+
+    calibrate = sub.add_parser("calibrate", help="Sweep abstention thresholds over a recorded bench run")
+    calibrate.add_argument("run", type=Path, help="results/runs/<profile>.json")
+    calibrate.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"),
+                           help="Choose the threshold on its dev split and report the held-out test split")
 
     golden = sub.add_parser("golden-check", help="Validate that every gold quote exists in its source file")
     golden.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
@@ -77,14 +109,43 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "components":
         print(json.dumps(_components(), indent=2))
         return
+    if args.command == "calibrate":
+        from dataclasses import asdict
+
+        from contextly.evaluation.calibration import choose, operating_point, sweep
+        from contextly.evaluation.golden import load_golden, stable_split
+
+        details = json.loads(args.run.read_text(encoding="utf-8"))
+        dev_items, test_items = stable_split(load_golden(args.golden))
+        dev_ids, test_ids = {i.id for i in dev_items}, {i.id for i in test_items}
+        dev_rows = [row for row in details if row.get("id") in dev_ids]
+        test_rows = [row for row in details if row.get("id") in test_ids]
+        points = sweep(dev_rows)
+        best = choose(points)
+        held_out = operating_point(test_rows, best.threshold)
+        print(json.dumps({
+            "chosen_on": f"dev ({len(dev_rows)} items)",
+            "recommended": asdict(best),
+            "held_out_test": {"items": len(test_rows), **asdict(held_out)},
+            "dev_curve": [asdict(point) for point in points],
+        }, indent=2))
+        return
     if args.command == "golden-check":
         _golden_check(args.golden, args.corpus)
         return
     if args.profile and not args.profile.exists():
         parser.error(f"profile not found: {args.profile}")
     settings = load_settings(args.profile)
+    if args.command in {"bench", "gate", "agent-eval"} and settings.embedding_cache_path is None:
+        settings = replace(settings, embedding_cache_path=Path(".contextly/embeddings.db"))
     if args.command == "bench":
         _bench(parser, args, settings)
+        return
+    if args.command == "gate":
+        _gate(parser, args, settings)
+        return
+    if args.command == "agent-eval":
+        _agent_eval(args, settings)
         return
     if args.command == "ingest" and args.chunker:
         settings = replace(settings, chunker=args.chunker.strip().lower())
@@ -106,10 +167,25 @@ def main(argv: list[str] | None = None) -> None:
 
     rag = ProductionRAG(settings)
 
+    if args.command == "ask":
+        from contextly.agent.graph import build_agent
+
+        reply = build_agent(rag).ask(args.message, thread_id=args.thread, principal=_principal(args.tenant, args.groups))
+        print(json.dumps({
+            "thread": reply.thread_id,
+            "run": reply.run_id,
+            "answer": reply.answer,
+            "questions": reply.questions,
+            "citations": [citation.as_dict() for citation in reply.citations],
+            "trace": reply.trace,
+            "stopped": reply.stopped,
+        }, indent=2))
+        return
+
     if args.command == "ingest":
         if not args.path.exists():
             parser.error(f"path not found: {args.path}")
-        report = rag.ingest(args.path)
+        report = rag.ingest(args.path, tenant=args.tenant, acl=args.acl.split(","))
         print(
             json.dumps(
                 {
@@ -117,6 +193,8 @@ def main(argv: list[str] | None = None) -> None:
                     "chunks_written": report.chunks_written,
                     "embedding_provider": report.embedding_provider,
                     "chunker": report.chunker,
+                    "tenant": report.tenant,
+                    "failed": report.failed,
                 },
                 indent=2,
             )
@@ -134,7 +212,12 @@ def main(argv: list[str] | None = None) -> None:
                 page_min=filters.page_min,
                 page_max=filters.page_max,
             )
-        result = rag.query(args.question, filters=filters, top_k=args.top_k)
+        result = rag.query(
+            args.question,
+            filters=filters,
+            top_k=args.top_k,
+            principal=_principal(args.tenant, args.groups) if args.tenant else None,
+        )
         print(
             json.dumps(
                 {
@@ -249,20 +332,99 @@ def _bench(parser: argparse.ArgumentParser, args: argparse.Namespace, settings) 
         parser.error("golden set is invalid: " + "; ".join(problems[:5]))
     if args.limit:
         items = items[: args.limit]
-    profiles = [settings.with_profile(path) for path in args.profiles] or [settings]
-    runs = run_benchmark(profiles, args.corpus, items, ttl_seconds=args.ttl,
-                         progress=lambda message: print(message, file=sys.stderr))
     fingerprint = dataset_fingerprint(args.golden)
-    rows = [run.ledger_row(str(args.golden), fingerprint) for run in runs]
-    if not args.no_record and not args.limit:
-        ledger = record_runs(args.ledger, rows)
+    hashes = {path: hashlib.sha256(path.read_bytes()).hexdigest()[:12] for path in args.profiles}
+    pairs = [(settings.with_profile(path), hashes[path]) for path in args.profiles] or [(settings, "env")]
+    if args.resume and args.ledger.exists():
+        done = {
+            (row.get("profile"), row.get("profile_hash"))
+            for row in json.loads(args.ledger.read_text(encoding="utf-8"))
+            if row.get("dataset_fingerprint") == fingerprint
+        }
+        skipped = [s.profile for s, digest in pairs if (s.profile, digest) in done]
+        pairs = [(s, digest) for s, digest in pairs if (s.profile, digest) not in done]
+        if skipped:
+            print(f"resume: skipping {len(skipped)} recorded profile(s): {', '.join(skipped)}", file=sys.stderr)
+    by_name = {s.profile or "env": digest for s, digest in pairs}
+    record = not args.no_record and not args.limit
+
+    def checkpoint(run) -> None:
+        if not record:
+            return
+        row = {**run.ledger_row(str(args.golden), fingerprint), "profile_hash": by_name.get(run.profile, "")}
+        ledger = record_runs(args.ledger, [row])
         args.ledger.with_name("RESULTS.md").write_text(render_markdown(ledger), encoding="utf-8")
         details = args.ledger.parent / "runs"
         details.mkdir(parents=True, exist_ok=True)
-        for run in runs:
-            (details / f"{run.profile}.json").write_text(json.dumps(run_details(run), indent=2), encoding="utf-8")
+        (details / f"{run.profile}.json").write_text(json.dumps(run_details(run), indent=2), encoding="utf-8")
+
+    runs = run_benchmark([s for s, _ in pairs], args.corpus, items, ttl_seconds=args.ttl,
+                         progress=lambda message: print(message, file=sys.stderr), on_run=checkpoint)
     print(json.dumps([{"profile": run.profile, "metrics": run.summary, "failures": run.failures} for run in runs],
                      indent=2))
+
+
+def _gate(parser: argparse.ArgumentParser, args: argparse.Namespace, settings) -> None:
+    import sys
+
+    from contextly.bench import run_benchmark
+    from contextly.evaluation.golden import dataset_fingerprint, load_golden, validate
+    from contextly.gate import compare, render
+
+    items = load_golden(args.golden)
+    problems = validate(items, args.corpus)
+    if problems:
+        parser.error("golden set is invalid: " + "; ".join(problems[:5]))
+    profile = settings.with_profile(args.profile_file)
+    run = run_benchmark([profile], args.corpus, items, progress=lambda m: print(m, file=sys.stderr))[0]
+    fingerprint = dataset_fingerprint(args.golden)
+    if not args.update_baseline and not args.baseline.exists():
+        parser.error(f"no baseline at {args.baseline}; record one deliberately with --update-baseline")
+    if args.update_baseline:
+        args.baseline.parent.mkdir(parents=True, exist_ok=True)
+        args.baseline.write_text(
+            json.dumps({"profile": run.profile, "dataset_fingerprint": fingerprint, "metrics": run.summary}, indent=2)
+            + "\n",
+            encoding="utf-8",
+        )
+        print(f"baseline written to {args.baseline}")
+        return
+    baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+    checks = compare(baseline["metrics"], run.summary, args.tolerance)
+    report = render(checks, run.profile, args.tolerance)
+    stale = baseline.get("dataset_fingerprint") != fingerprint
+    if stale:
+        report += "\n**The golden set changed since the baseline was recorded.** Re-record it with `--update-baseline`.\n"
+    print(report)
+    if args.report:
+        args.report.write_text(report, encoding="utf-8")
+    if stale or any(check.regressed for check in checks):
+        raise SystemExit(1)
+
+
+def _agent_eval(args: argparse.Namespace, settings) -> None:
+    from dataclasses import asdict
+
+    from contextly.agent.evaluate import compound_tasks, load_followups, run_agent_eval, summarize
+    from contextly.evaluation.golden import load_golden
+
+    tasks = compound_tasks(load_golden(args.golden))
+    if args.followups.exists():
+        tasks += load_followups(args.followups)
+    results = run_agent_eval(settings, args.corpus, tasks)
+    summary = summarize(results)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps({"profile": settings.profile or "env", "summary": summary}, indent=2) + "\n", encoding="utf-8")
+    details = args.out.parent / "runs" / "agent.json"
+    details.parent.mkdir(parents=True, exist_ok=True)
+    details.write_text(json.dumps([asdict(result) for result in results], indent=2), encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+
+
+def _principal(tenant: str, groups: str):
+    from contextly.security import Principal
+
+    return Principal(tenant=tenant, groups=tuple(g.strip().lower() for g in groups.split(",") if g.strip()))
 
 
 def _components() -> dict[str, list[str]]:

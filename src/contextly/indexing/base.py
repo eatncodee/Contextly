@@ -27,13 +27,18 @@ class VectorIndex(Protocol):
     def count(self) -> int:
         ...
 
-    def list_sources(self) -> list[dict[str, str | int]]:
+    def list_sources(
+        self, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> list[dict[str, str | int]]:
         ...
 
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         ...
 
-    def delete_source(self, source: str) -> None:
+    def delete_source(
+        self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> int:
+        """Delete a source's chunks visible to `tenant`/`groups`. Returns the count removed."""
         ...
 
     def reset(self) -> Path:
@@ -45,6 +50,10 @@ class VectorIndex(Protocol):
         filters: MetadataFilter | None = None,
         candidate_k: int | None = None,
     ) -> list[RetrievedChunk]:
+        ...
+
+    def revision(self) -> int:
+        """A counter every write increments, visible to other processes. Caches key on it."""
         ...
 
     def scan(self, filters: MetadataFilter | None = None) -> list[RetrievedChunk]:

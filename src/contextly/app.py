@@ -6,22 +6,26 @@ index themselves.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from contextly.config import Settings, load_settings
 from contextly.domain import EvalReport, EvalSample, GenerationResult, IngestReport, RetrievedChunk
 from contextly.evaluation.evaluator import HeuristicEvaluator, RagasEvaluator
+from contextly.generation.abstain import build_abstention
+from contextly.generation.freshness import freshness_warnings
 from contextly.generation.generator import build_generator
 from contextly.generation.pipeline import answer_question
 from contextly.generation.reranker import build_reranker
 from contextly.generation.rewrite import build_rewriter
 from contextly.indexing.base import open_store
 from contextly.indexing.embeddings import build_embedder
-from contextly.indexing.filters import MetadataFilter
-from contextly.ingestion.pipeline import ingest_path
+from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
+from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path, source_lock
 from contextly.ingestion.strategies import build_chunker
 from contextly.observability import QueryObserver
 from contextly.retrieval.base import build_retriever
+from contextly.security import Principal, scope
 
 
 class ProductionRAG:
@@ -32,6 +36,7 @@ class ProductionRAG:
         self.retriever = build_retriever(self.settings, self.store)
         self.reranker = build_reranker(self.settings)
         self.generator = build_generator(self.settings)
+        self.abstention = build_abstention(self.settings)
         self.evaluator = HeuristicEvaluator(self.embedder)
         self.ragas_evaluator = RagasEvaluator(self.embedder)
         self.observer = QueryObserver(self.settings)
@@ -48,6 +53,7 @@ class ProductionRAG:
             "query_rewrite": self.rewriter.name,
             "reranker": self.reranker.name,
             "generator": self.generator.name,
+            "abstention": self.abstention.name,
         }
 
     def reset(self) -> Path:
@@ -56,7 +62,9 @@ class ProductionRAG:
         self.retriever.invalidate()
         return path
 
-    def ingest(self, path: Path) -> IngestReport:
+    def ingest(
+        self, path: Path, tenant: str = DEFAULT_TENANT, acl: Sequence[str] = (PUBLIC_ACL,)
+    ) -> IngestReport:
         try:
             return ingest_path(
                 path,
@@ -65,16 +73,32 @@ class ProductionRAG:
                 chunk_size=self.settings.chunk_size,
                 chunk_overlap=self.settings.chunk_overlap,
                 chunker=self.chunker,
+                tenant=tenant,
+                acl=acl,
             )
         finally:
             self.retriever.invalidate()
+
+    def delete_source(self, source: str, principal: Principal | None = None) -> int:
+        """Delete a source's chunks the principal can read. `None` deletes across every tenant."""
+        tenant = principal.tenant if principal else None
+        groups = principal.groups if principal else None
+        with source_lock(tenant or "", source):
+            deleted = self.store.delete_source(source, tenant=tenant, groups=groups)
+        self.retriever.invalidate()
+        return deleted
 
     def query(
         self,
         question: str,
         filters: MetadataFilter | None = None,
         top_k: int | None = None,
+        principal: Principal | None = None,
+        request_id: str | None = None,
     ) -> GenerationResult:
+        """Answer `question`. With a `principal`, only its tenant's permitted chunks are searched."""
+        if principal is not None:
+            filters = scope(filters, principal)
         result = answer_question(
             question,
             retriever=self.retriever,
@@ -85,8 +109,13 @@ class ProductionRAG:
             candidate_k=self.settings.candidate_k,
             rewriter=self.rewriter,
             pipeline=self.describe(),
+            abstention=self.abstention,
         )
-        self.observer.record(result)
+        cited_ids = {citation.chunk_id for citation in result.citations}
+        result.warnings = freshness_warnings(
+            [chunk for chunk in result.chunks if chunk.id in cited_ids], self.settings.stale_after_days
+        )
+        self.observer.record(result, request_id=request_id)
         return result
 
     def evaluate_result(

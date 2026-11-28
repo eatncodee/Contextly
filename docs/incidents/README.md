@@ -8,6 +8,8 @@ it from coming back.
 | --- | --- | --- | --- |
 | [INC-001](./INC-001-stale-virtualenv.md) | 2026-11-27 | Test suite collected zero tests on a fresh shell | CI builds the environment from `uv.lock` on every PR |
 | [INC-002](./INC-002-reset-null-store.md) | 2026-11-27 | `reset()` left a live store pointing at `None` | Regression assertion in `tests/app/test_service.py` |
+| [INC-003](./INC-003-fabricated-citations.md) | 2026-11-27 | Uncited model sentences received a citation they did not earn | Citation guard with retry and extractive fallback; `citation_support` tracked |
+| [INC-004](./INC-004-lost-benchmark-run.md) | 2026-11-28 | A 66-minute benchmark run left no results | Per-profile ledger checkpoints, `bench --resume`, content-addressed embedding cache |
 
 ## Template
 

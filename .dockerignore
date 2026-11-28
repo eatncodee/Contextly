@@ -1,0 +1,9 @@
+.venv
+.git
+.sandboxes
+.contextly
+chroma_db
+results/runs
+evals
+**/__pycache__
+.env
