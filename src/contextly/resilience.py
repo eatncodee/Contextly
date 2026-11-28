@@ -76,18 +76,26 @@ def call_with_retry[T](
 class CircuitBreaker:
     """Closed → open after `failure_threshold` consecutive failures → half-open after `reset_after` seconds.
 
-    In half-open state one trial call is allowed; success closes the
-    circuit, failure opens it again.
+    In half-open state exactly one trial call is allowed while others fail
+    fast; success closes the circuit, failure opens it again. Only errors
+    for which `counts` is true trip the breaker: a malformed request is the
+    caller's fault, not a sign the dependency is down.
     """
 
     def __init__(
-        self, failure_threshold: int = 5, reset_after: float = 30.0, clock: Callable[[], float] = time.monotonic
+        self,
+        failure_threshold: int = 5,
+        reset_after: float = 30.0,
+        clock: Callable[[], float] = time.monotonic,
+        counts: Callable[[BaseException], bool] = lambda exc: isinstance(exc, TransientError),
     ) -> None:
         self.failure_threshold = failure_threshold
         self.reset_after = reset_after
         self._clock = clock
+        self._counts = counts
         self._failures = 0
         self._opened_at: float | None = None
+        self._trial_in_flight = False
         self._lock = threading.Lock()
 
     @property
@@ -104,17 +112,27 @@ class CircuitBreaker:
 
     def call[T](self, fn: Callable[[], T]) -> T:
         with self._lock:
-            if self._state() == "open":
+            state = self._state()
+            if state == "open" or (state == "half-open" and self._trial_in_flight):
                 raise CircuitOpen(f"circuit open; retry after {self.reset_after:.0f}s cool-down")
+            trial = state == "half-open"
+            if trial:
+                self._trial_in_flight = True
         try:
             result = fn()
-        except Exception:
+        except Exception as exc:
             with self._lock:
-                self._failures += 1
-                if self._failures >= self.failure_threshold or self._opened_at is not None:
-                    self._opened_at = self._clock()
+                self._trial_in_flight = False
+                if self._counts(exc):
+                    self._failures += 1
+                    if self._failures >= self.failure_threshold or trial:
+                        self._opened_at = self._clock()
+                elif trial:
+                    self._opened_at = None
+                    self._failures = 0
             raise
         with self._lock:
+            self._trial_in_flight = False
             self._failures = 0
             self._opened_at = None
         return result

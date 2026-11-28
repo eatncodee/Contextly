@@ -112,3 +112,30 @@ def test_token_bucket_limits_per_key_and_refills():
     assert bucket.allow("b")
     clock.now = 1.0
     assert bucket.allow("a")
+
+
+def test_caller_errors_do_not_trip_the_breaker():
+    breaker = CircuitBreaker(failure_threshold=1)
+    for _ in range(3):
+        with pytest.raises(ValueError):
+            breaker.call(lambda: (_ for _ in ()).throw(ValueError("400 bad request")))
+    assert breaker.state == "closed"
+
+
+def test_half_open_admits_a_single_trial_call():
+    clock = Clock()
+    breaker = CircuitBreaker(failure_threshold=1, reset_after=5, clock=clock)
+    with pytest.raises(TransientError):
+        breaker.call(lambda: (_ for _ in ()).throw(TransientError("x")))
+    clock.now = 6
+    seen = []
+
+    def trial():
+        with pytest.raises(CircuitOpen):
+            breaker.call(lambda: "second caller")
+        seen.append("trial ran")
+        return "ok"
+
+    assert breaker.call(trial) == "ok"
+    assert seen == ["trial ran"]
+    assert breaker.state == "closed"

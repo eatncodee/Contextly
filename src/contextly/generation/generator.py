@@ -8,6 +8,7 @@ contain the answer.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -20,6 +21,8 @@ from contextly.prompts import Prompt, load_prompt
 from contextly.registry import Registry
 from contextly.resilience import Budget, BudgetExceeded, CircuitOpen, RetriesExhausted
 from contextly.text import query_coverage, sentences
+
+logger = logging.getLogger(__name__)
 
 NO_INFORMATION = "No. The indexed documents do not contain information about that."
 _FENCE = re.compile(r"</?document\b[^>]*>", re.IGNORECASE)
@@ -113,6 +116,9 @@ class GeminiGenerator:
                 check = None if declines(text) else check_citations(text, chunks)
         except (BudgetExceeded, CircuitOpen, RetriesExhausted) as exc:
             return self._degrade(question, chunks, prompt_ref, f"degraded:{type(exc).__name__}", budget)
+        except Exception as exc:
+            logger.exception("model call failed; answering extractively")
+            return self._degrade(question, chunks, prompt_ref, f"degraded:{type(exc).__name__}", budget)
         meta = _usage(budget)
         if check is None:
             return GeneratedAnswer(NO_INFORMATION, [], prompt_ref, {**meta, "guard": outcome})
@@ -144,7 +150,9 @@ def format_context(chunks: list[RetrievedChunk], style: str = "plain") -> str:
         return "\n\n".join(f"[{chunk.citation}]\n{chunk.text}" for chunk in chunks)
     blocks = []
     for chunk in chunks:
-        body = _FENCE.sub("", chunk.text)
+        body = chunk.text
+        while _FENCE.search(body):
+            body = _FENCE.sub("", body)
         cite = chunk.citation.replace('"', "'")
         blocks.append(f'<document cite="[{cite}]">\n{body}\n</document>')
     return "\n\n".join(blocks)

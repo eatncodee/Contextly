@@ -67,6 +67,8 @@ class OpenAICompatibleClient:
         except (errors.RateLimitError, errors.APITimeoutError, errors.APIConnectionError, errors.InternalServerError) as exc:
             raise TransientError(str(exc)) from exc
         usage = response.usage
+        if not response.choices:
+            raise TransientError("model returned no choices")
         text = (response.choices[0].message.content or "").strip()
         prompt_text = "".join(message["content"] for message in messages)
         return Completion(
