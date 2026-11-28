@@ -27,10 +27,76 @@ jobs:
       - name: Install Python
         run: uv python install 3.14
       - name: Sync
-        run: uv sync --locked --group dev
+        run: uv sync --locked --group dev --extra local
+      - name: Cache local models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/contextly/models
+          key: models-bge-small-en-v1.5-ms-marco-minilm-l6-v2
       - name: Lint
-        run: uv run ruff check src tests
+        run: uv run --no-sync ruff check src tests scripts
       - name: Types
-        run: uv run mypy
+        run: uv run --no-sync mypy
+      - name: Golden set integrity
+        run: uv run --no-sync contextly golden-check
       - name: Tests
-        run: uv run pytest -m "not slow and not network"
+        run: uv run --no-sync pytest -m "not network"
+
+  quality-gate:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PYTHONNOUSERSITE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.14
+      - name: Sync
+        run: uv sync --locked --extra local
+      - name: Cache local models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/contextly/models
+          key: models-bge-small-en-v1.5-ms-marco-minilm-l6-v2
+      - name: Golden-set quality gate
+        run: uv run --no-sync contextly gate --profile-file profiles/ci.toml --report gate.md
+      - name: Publish gate report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f gate.md ] || exit 0
+          cat gate.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" --edit-last --body-file gate.md \
+              || gh pr comment "${{ github.event.pull_request.number }}" --body-file gate.md
+          fi
+
+  docker:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: contextly:ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the container
+        run: |
+          docker run -d --name contextly -p 8000:8000 -e EMBEDDING_PROVIDER=local-hash contextly:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/health && exit 0; sleep 2; done
+          docker logs contextly; exit 1
