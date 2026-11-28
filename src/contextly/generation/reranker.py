@@ -43,7 +43,7 @@ class HybridReranker:
         bm25_scores = self._bm25(query, [hit.text for hit in hits])
         bm25_norm = _minmax(bm25_scores)
         rescored: list[RetrievedChunk] = []
-        for hit, lexical in zip(hits, bm25_norm):
+        for hit, lexical in zip(hits, bm25_norm, strict=True):
             section = str(hit.metadata.get("section_title", ""))
             section_score = token_overlap(query, section)
             combined = (

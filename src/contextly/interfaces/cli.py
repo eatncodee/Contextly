@@ -7,10 +7,10 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from contextly.config import Settings
-from contextly.compare import evaluate_chunker, record_chunker_result
-from contextly.indexing.filters import MetadataFilter, parse_filter_expression
 from contextly.app import ProductionRAG
+from contextly.compare import evaluate_chunker, record_chunker_result
+from contextly.config import Settings
+from contextly.indexing.filters import MetadataFilter, parse_filter_expression
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -143,7 +143,7 @@ def main(argv: list[str] | None = None) -> None:
                 file_type=row.get("file_type"),
             )
             result = rag.query(row["question"], filters=filters)
-            report = rag.evaluate_result(
+            scores = rag.evaluate_result(
                 result,
                 ground_truth=row.get("ground_truth"),
                 relevant_section=row.get("relevant_section"),
@@ -155,12 +155,12 @@ def main(argv: list[str] | None = None) -> None:
                     "question": row["question"],
                     "answer": result.answer,
                     "citations": [citation.as_dict() for citation in result.citations],
-                    "faithfulness": report.faithfulness,
-                    "answer_relevance": report.answer_relevance,
-                    "context_precision": report.context_precision,
-                    "context_recall": report.context_recall,
-                    "retrieval_hit_rate": report.retrieval_hit_rate,
-                    "composite": report.composite,
+                    "faithfulness": scores.faithfulness,
+                    "answer_relevance": scores.answer_relevance,
+                    "context_precision": scores.context_precision,
+                    "context_recall": scores.context_recall,
+                    "retrieval_hit_rate": scores.retrieval_hit_rate,
+                    "composite": scores.composite,
                 }
             )
         print(json.dumps(reports, indent=2))

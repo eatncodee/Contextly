@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from contextly.domain import Citation, GenerationResult, RetrievedChunk
 from contextly.generation.generator import ExtractiveGenerator, GeminiGenerator
 from contextly.generation.reranker import HybridReranker
 from contextly.generation.rewrite import QueryRewriter
-from contextly.indexing.filters import MetadataFilter
 from contextly.indexing.base import VectorIndex
-from contextly.domain import Citation, GenerationResult, RetrievedChunk
+from contextly.indexing.filters import MetadataFilter
 
 
 def answer_question(

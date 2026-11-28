@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from contextly.domain import IngestReport
+from contextly.indexing.base import VectorIndex
+from contextly.indexing.embeddings import Embedder
 from contextly.ingestion.loaders import load_document, load_path
 from contextly.ingestion.strategies import ChunkingStrategy, SectionAwareChunker
-from contextly.indexing.embeddings import Embedder
-from contextly.indexing.base import VectorIndex
-from contextly.domain import IngestReport
 
 
 def ingest_path(

@@ -118,7 +118,7 @@ def cosine(left: list[float], right: list[float]) -> float:
     dot = 0.0
     norm_l = 0.0
     norm_r = 0.0
-    for a, b in zip(left, right):
+    for a, b in zip(left, right, strict=True):
         dot += a * b
         norm_l += a * a
         norm_r += b * b

@@ -1,7 +1,8 @@
 """RAGAS adapter tests use a fake backend so evaluation stays offline."""
 
-from types import ModuleType, SimpleNamespace
 import sys
+from types import ModuleType, SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -28,7 +29,7 @@ def test_ragas_evaluator_maps_metrics_and_retrieval_hit_rate(monkeypatch):
             }
 
     class Frame:
-        iloc = [Row()]
+        iloc: ClassVar = [Row()]
 
     class Result:
         @staticmethod

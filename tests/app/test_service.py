@@ -130,6 +130,7 @@ def test_reset_clears_later_queries(tmp_path: Path):
     removed = rag.reset()
     assert removed == settings.chroma_path
     assert not settings.chroma_path.exists()
+    assert rag.query("refund within 30 days").chunks == []
     fresh = ProductionRAG(settings)
     assert fresh.store.count() == 0
     assert fresh.query("refund within 30 days").chunks == []

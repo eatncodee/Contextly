@@ -9,6 +9,7 @@ from contextly.domain import LoadedDocument, Page
 from contextly.indexing.embeddings import HashEmbedder
 from contextly.ingestion.loaders import load_document
 from contextly.ingestion.strategies import (
+    _BUILDERS,
     BUILTIN_CHUNKERS,
     AgenticChunker,
     FixedOverlapChunker,
@@ -18,7 +19,6 @@ from contextly.ingestion.strategies import (
     SectionAwareChunker,
     SemanticChunker,
     WindowChunker,
-    _BUILDERS,
     build_chunker,
     parse_facts,
     register_chunker,

@@ -77,8 +77,8 @@ class MetadataFilter:
             return "", []
         return " AND ".join(clauses), params
 
-    def as_dict(self) -> dict[str, str | int | float | bool]:
-        raw: dict[str, str | int | float | bool] = {}
+    def as_dict(self) -> dict[str, str | int | float | bool | list[str]]:
+        raw: dict[str, str | int | float | bool | list[str]] = {}
         if isinstance(self.source, list):
             raw["source"] = ",".join(self.source)
         elif self.source:

@@ -11,10 +11,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from contextly.app import ProductionRAG
 from contextly.config import Settings
 from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
-from contextly.app import ProductionRAG
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 

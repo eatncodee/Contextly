@@ -16,7 +16,7 @@ The document path started from the voice assistant
 file loading. Section-aware chunking, metadata filters, the ANN configuration,
 the reranker, and the evaluator are new. Design notes and the running log live
 in `docs/BLUEPRINT.md`. Later decisions go in `docs/DESIGN_LOG.md`.
-Agent workflows live in `AGENTS.md` and `SKILLS.md`.
+The roadmap lives in `docs/VISION.md`; agent rules live in `AGENTS.md`.
 
 The code is split by job: `domain` holds records, `ingestion` turns files
 into chunks, `indexing` stores vectors, `generation` writes the answer,
@@ -88,8 +88,12 @@ run. Filters are pushed into the query. The reranker mixes semantic
 similarity, BM25, and section-title overlap, then drops near-duplicate
 overlap chunks.
 
-## Tests
+## Checks
 
 ```bash
+uv run ruff check src tests
+uv run mypy
 uv run pytest
 ```
+
+CI runs all three on every pull request.

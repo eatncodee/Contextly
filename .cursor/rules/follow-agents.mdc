@@ -1,6 +1,0 @@
----
-description: Require agents to follow AGENTS.md
-alwaysApply: true
----
-
-Read AGENTS.md and follow every instruction in it, including Additions, before changing this repo. Then follow docs/BLUEPRINT.md.

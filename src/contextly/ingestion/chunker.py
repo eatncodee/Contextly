@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from contextly.domain import Chunk, LoadedDocument
 from contextly.text import sha256_text
@@ -50,7 +50,7 @@ def chunk_document(
     if chunk_overlap < 0 or chunk_overlap >= chunk_size:
         raise ValueError("chunk_overlap must be >= 0 and smaller than chunk_size")
 
-    stamped = ingested_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamped = ingested_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     sections = _sections(document)
     chunks: list[Chunk] = []
     for section in sections:
@@ -229,9 +229,7 @@ def _looks_like_title(text: str) -> bool:
     words = text.split()
     if not words or len(words) > 12 or len(text) > 80:
         return False
-    if text.endswith((".", ",", ";")):
-        return False
-    return True
+    return not text.endswith((".", ",", ";"))
 
 
 def _split_section(text: str, chunk_size: int, chunk_overlap: int) -> list[tuple[str, int, int]]:

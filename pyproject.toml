@@ -36,5 +36,37 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
+    "mypy>=2.4.1",
     "pytest>=9.1.1",
+    "ruff>=0.17.6",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "slow: downloads or runs a local model",
+    "network: needs an API key or network access",
+]
+filterwarnings = ["ignore::DeprecationWarning:chromadb.*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["E501", "B008", "RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.14"
+mypy_path = "src"
+packages = ["contextly"]
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["ragas.*", "datasets.*", "langfuse.*", "chromadb.*", "pgvector.*", "fastembed.*", "docling.*"]
+ignore_missing_imports = true
