@@ -11,6 +11,38 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 
+
+def stage_of(item: Mapping[str, object]) -> str:
+    """The first pipeline stage that lost this item, from its recorded fields.
+
+    retrieval: no candidate held any evidence. rerank: a candidate held
+    evidence the final top-k lost (all of it, or part of a multi-evidence
+    item). refused: the evidence reached the generator and it declined.
+    unsupported: it answered without citing all the evidence it was given.
+    hallucinated: it answered a question the corpus cannot answer. Works on
+    run files recorded before `stage` existed; without `candidate_recall` a
+    top-k miss counts as retrieval.
+    """
+    if item.get("error"):
+        return "error"
+    if not item.get("answerable"):
+        return "ok" if item.get("refused") else "hallucinated"
+    retrieval = item.get("retrieval") if isinstance(item.get("retrieval"), dict) else {}
+    citations = item.get("citations") if isinstance(item.get("citations"), dict) else {}
+    assert isinstance(retrieval, dict) and isinstance(citations, dict)
+    pool = item.get("candidate_recall")
+    recall = float(retrieval.get("recall", 0.0) or 0.0)
+    if not retrieval.get("hit"):
+        return "rerank" if isinstance(pool, (int, float)) and pool > 0 else "retrieval"
+    if isinstance(pool, (int, float)) and recall < pool:
+        return "rerank"
+    if item.get("refused"):
+        return "refused"
+    if float(citations.get("citation_recall", 0.0) or 0.0) < recall:
+        return "unsupported"
+    return "ok"
+
+
 STAGES = ("ok", "retrieval", "rerank", "refused", "unsupported", "hallucinated", "error")
 ADVICE = {
     "retrieval": "evidence never reached the candidate pool: try hybrid/BM25, query rewrite, or smaller chunks",
@@ -18,16 +50,18 @@ ADVICE = {
     "refused": "evidence reached the generator but it declined: lower the abstention threshold or improve the generator",
     "unsupported": "the answer did not cite the evidence: tighten the generator or citation guard",
     "hallucinated": "an unanswerable question was answered: raise the abstention threshold",
+    "error": "the pipeline raised on these items: read results/runs/<profile>.json 'error' fields first",
 }
 
 
 def diagnose(items: Sequence[Mapping[str, object]], examples: int = 5) -> dict[str, object]:
-    stages = Counter(str(item.get("stage") or "ok") for item in items)
+    items = [dict(item, stage=item.get("stage") or stage_of(item)) for item in items]
+    stages = Counter(str(item["stage"]) for item in items)
     by_category: dict[str, Counter[str]] = defaultdict(Counter)
     by_difficulty: dict[str, Counter[str]] = defaultdict(Counter)
     samples: dict[str, list[str]] = defaultdict(list)
     for item in items:
-        stage = str(item.get("stage") or "ok")
+        stage = str(item["stage"])
         by_category[str(item.get("category") or "?")][stage] += 1
         by_difficulty[str(item.get("difficulty") or "?")][stage] += 1
         if stage != "ok" and len(samples[stage]) < examples:

@@ -5,21 +5,19 @@ from pathlib import Path
 
 from contextly.config import Settings
 from contextly.evaluation.golden import GoldenItem, load_golden
-from contextly.optimize import Trial, configurations, optimize, pareto, rung_sizes, split, to_settings
+from contextly.optimize import Trial, configurations, optimize, pareto, rung_sizes, to_settings
 
 
 def _items(n: int) -> list[GoldenItem]:
     return [GoldenItem(id=f"q{i}", question="q", answerable=i % 4 != 0, category=("a", "b")[i % 2]) for i in range(n)]
 
 
-def test_split_is_stable_disjoint_and_stratified():
-    items = _items(80)
-    dev, test = split(items)
-    again_dev, _ = split(list(reversed(items)))
-    assert [i.id for i in dev] == [i.id for i in again_dev]
-    assert {i.id for i in dev}.isdisjoint({i.id for i in test})
-    assert len(dev) + len(test) == 80
-    assert sum(not i.answerable for i in test) == round(20 * 0.25)
+def test_rung_prefixes_keep_unanswerable_items():
+    from contextly.optimize import interleave_strata
+
+    ordered = interleave_strata(_items(40))
+    assert any(not item.answerable for item in ordered[:4])
+    assert sorted(i.id for i in ordered) == sorted(i.id for i in _items(40))
 
 
 def test_rung_schedule_ends_on_the_full_dev_split():
@@ -64,7 +62,7 @@ def test_small_search_picks_a_winner_and_scores_unseen_items(tmp_path: Path):
     result = optimize(base, corpus, load_golden(golden), space=space, eta=2, test_fraction=0.25,
                       sandbox_root=tmp_path / "sbx")
     assert result.winner is not None
-    assert result.test_size == 2 and result.dev_size == 6
+    assert result.test_size + result.dev_size == 8
     assert {t.rung for t in result.trials} >= {0}
     assert "quality" in result.test_metrics
     assert result.pareto

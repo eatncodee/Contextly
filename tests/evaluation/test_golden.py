@@ -41,12 +41,17 @@ def test_duplicate_ids_are_rejected(tmp_path: Path):
         load_golden(golden)
 
 
-def test_stable_split_is_order_independent_and_keeps_strata():
+def test_stable_split_never_moves_an_item_when_the_set_grows():
     from contextly.evaluation.golden import GoldenItem, stable_split
 
-    items = [GoldenItem(id=f"q{i}", question="q", answerable=i % 4 != 0, category=("a", "b")[i % 2]) for i in range(80)]
-    dev, test = stable_split(items)
-    again, _ = stable_split(list(reversed(items)))
-    assert [i.id for i in dev] == [i.id for i in again]
+    def item(i):
+        return GoldenItem(id=f"q{i}", question="q", answerable=i % 4 != 0, category=("a", "b")[i % 2])
+
+    dev, test = stable_split([item(i) for i in range(200)])
+    grown_dev, grown_test = stable_split([item(i) for i in range(260)])
+    assert {i.id for i in dev} <= {i.id for i in grown_dev}
+    assert {i.id for i in test} <= {i.id for i in grown_test}
     assert {i.id for i in dev}.isdisjoint({i.id for i in test})
-    assert sum(not i.answerable for i in test) == 5
+    assert 30 <= len(test) <= 70
+    reordered, _ = stable_split([item(i) for i in reversed(range(200))])
+    assert [i.id for i in reordered] == [i.id for i in dev]

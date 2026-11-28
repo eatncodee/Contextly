@@ -20,9 +20,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from contextly.text import content_tokens, sentences
+from contextly.text import sentences, tokenize
 
 REVIEWED = {"answerable", "unanswerable"}
+DECIDED = REVIEWED | {"rejected"}
+REVIEWER_FIELDS = ("gold_answer", "evidence", "category", "difficulty", "notes")
 
 
 @dataclass
@@ -30,10 +32,11 @@ class ReviewItem:
     id: str
     question: str
     reasons: list[str]
+    tenant: str = "public"
     seen: int = 1
     last_seen: str = ""
     top_score: float = 0.0
-    answer: str = ""
+    system_answer: str = ""
     suggested_evidence: list[dict[str, str]] = field(default_factory=list)
     status: str = "needs_review"
 
@@ -64,17 +67,19 @@ def mine(records: Iterable[Mapping[str, object]], low_score: float = 0.3) -> lis
         reasons = reasons_for(record, low_score)
         if not question or not reasons:
             continue
-        key = _key(question)
+        filters = record.get("filters") if isinstance(record.get("filters"), dict) else {}
+        tenant = str(filters.get("tenant", "public")) if isinstance(filters, dict) else "public"
+        key = _key(question, tenant)
         item = queue.get(key)
         if item is None:
-            item = ReviewItem(id=f"R-{key[:10]}", question=question, reasons=[])
+            item = ReviewItem(id=f"R-{key[:10]}", question=question, reasons=[], tenant=tenant)
             queue[key] = item
         else:
             item.seen += 1
         item.reasons = sorted(set(item.reasons) | set(reasons))
         item.last_seen = max(item.last_seen, str(record.get("timestamp") or ""))
         item.top_score = float(record.get("top_score") or 0.0)  # type: ignore[arg-type]
-        item.answer = str(record.get("answer") or "")
+        item.system_answer = str(record.get("answer") or "")
         item.suggested_evidence = _suggest(record)
     return sorted(queue.values(), key=lambda item: (-item.seen, item.top_score))
 
@@ -85,18 +90,20 @@ def read_log(path: Path) -> list[dict]:
         line = line.strip()
         if line:
             try:
-                records.append(json.loads(line))
+                row = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if isinstance(row, dict):
+                records.append(row)
     return records
 
 
 def write_queue(path: Path, items: list[ReviewItem], existing: Path | None = None) -> int:
-    """Write the queue, keeping reviewer decisions already recorded for the same question."""
+    """Write the queue, keeping any row a reviewer has touched (a decision or any reviewer field)."""
     kept: dict[str, dict] = {}
     if existing is not None and existing.exists():
         for row in read_log(existing):
-            if row.get("status") in REVIEWED:
+            if row.get("status") in DECIDED or any(row.get(name) for name in REVIEWER_FIELDS):
                 kept[str(row.get("id"))] = row
     rows = [kept.get(item.id, asdict(item)) for item in items]
     rows += [row for key, row in kept.items() if key not in {item.id for item in items}]
@@ -105,13 +112,22 @@ def write_queue(path: Path, items: list[ReviewItem], existing: Path | None = Non
     return len(rows)
 
 
-def promote(rows: Iterable[Mapping[str, object]], existing_ids: set[str]) -> list[dict]:
-    """Golden items from reviewed queue rows. Unreviewed rows and ids already in the set are skipped."""
+def promote(
+    rows: Iterable[Mapping[str, object]], existing_ids: set[str], tenants: frozenset[str] = frozenset({"public"})
+) -> list[dict]:
+    """Golden items from reviewed queue rows.
+
+    Skips unreviewed and rejected rows, ids already in the set, and rows from
+    tenants outside `tenants`: a private tenant's question must not land in
+    the shared, checked-in golden set unless the operator allows it.
+    """
     items: list[dict] = []
     for row in rows:
         status = row.get("status")
         golden_id = f"P-{str(row.get('id', '')).removeprefix('R-')}"
         if status not in REVIEWED or golden_id in existing_ids:
+            continue
+        if str(row.get("tenant", "public")) not in tenants:
             continue
         item: dict[str, object] = {
             "id": golden_id,
@@ -144,6 +160,7 @@ def _list(value: object) -> list:
     return value if isinstance(value, list) else []
 
 
-def _key(question: str) -> str:
-    normalized = " ".join(sorted(set(content_tokens(question))))
-    return hashlib.sha256(normalized.encode()).hexdigest()
+def _key(question: str, tenant: str) -> str:
+    """Same tenant and same words in the same order: case and punctuation do not matter, word order does."""
+    normalized = " ".join(tokenize(question)) or question.strip().lower()
+    return hashlib.sha256(f"{tenant}\x00{normalized}".encode()).hexdigest()

@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import itertools
 import math
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
@@ -27,7 +28,7 @@ from contextly.bench import index_key, score_item, summarize
 from contextly.config import Settings
 from contextly.evaluation.golden import GoldenItem, stable_split
 from contextly.generation.reranker import Reranker, build_reranker
-from contextly.retrieval.base import DenseRetriever, HybridRetriever, Retriever, SparseRetriever
+from contextly.retrieval.base import RETRIEVERS, Retriever
 from contextly.sandbox import DEFAULT_ROOT, sandbox
 
 DEFAULT_SPACE: dict[str, list[object]] = {
@@ -58,6 +59,7 @@ class SearchResult:
     test_size: int
     trials: list[Trial] = field(default_factory=list)
     pareto: list[Trial] = field(default_factory=list)
+    pareto_rung0: list[Trial] = field(default_factory=list)
     winner: Trial | None = None
     test_metrics: dict[str, float] = field(default_factory=dict)
 
@@ -107,8 +109,9 @@ def optimize(
     with ExitStack() as stack:
         variants = _Variants(base, corpus, stack, sandbox_root, say)
         alive = configs
+        ordered = interleave_strata(dev)
         for rung, (_, size) in enumerate(rung_sizes(len(configs), len(dev), eta)):
-            subset = dev[:size]
+            subset = ordered[:size]
             trials = [_trial(variants.rag(config), config, rung, subset) for config in alive]
             result.trials.extend(trials)
             trials.sort(key=lambda trial: trial.quality, reverse=True)
@@ -116,11 +119,30 @@ def optimize(
             final = trials
             alive = [trial.config for trial in trials[: max(1, math.ceil(len(trials) / eta))]]
         result.pareto = pareto(final)
+        result.pareto_rung0 = pareto([trial for trial in result.trials if trial.rung == 0])
         result.winner = final[0]
         test_items = [score_item(variants.rag(result.winner.config), item) for item in test]
         result.test_metrics, _ = summarize(test_items)
         say(f"winner dev {result.winner.quality:.3f}, test {result.test_metrics['quality']:.3f}")
     return result
+
+
+def interleave_strata(items: Sequence[GoldenItem]) -> list[GoldenItem]:
+    """Round-robin across (answerable, category) strata so every prefix keeps the mix.
+
+    Successive-halving rungs score prefixes of the dev split; without this a
+    small early rung could hold no unanswerable item at all.
+    """
+    strata: dict[tuple[bool, str], list[GoldenItem]] = defaultdict(list)
+    for item in items:
+        strata[(item.answerable, item.category)].append(item)
+    queues = [list(group) for _, group in sorted(strata.items())]
+    ordered: list[GoldenItem] = []
+    while any(queues):
+        for queue in queues:
+            if queue:
+                ordered.append(queue.pop(0))
+    return ordered
 
 
 def pareto(trials: Sequence[Trial]) -> list[Trial]:
@@ -149,8 +171,11 @@ def to_settings(base: Settings, config: Mapping[str, object]) -> Settings:
 
 
 def profile_toml(settings: Settings, name: str, note: str) -> str:
-    keys = ("embedding_provider", "chunker", "chunk_size", "chunk_overlap", "retriever", "query_rewrite",
-            "reranker", "candidate_k", "top_k", "generator", "abstention", "abstain_threshold")
+    keys = ("embedding_provider", "local_embedding_model", "chunker", "chunk_size", "chunk_overlap",
+            "parent_chunk_size", "child_chunk_size", "child_chunk_overlap", "semantic_breakpoint_percentile",
+            "retriever", "rrf_k", "query_rewrite", "reranker", "cross_encoder_model", "rerank_semantic_weight",
+            "rerank_bm25_weight", "rerank_section_weight", "mmr_lambda", "candidate_k", "top_k", "generator",
+            "answer_prompt", "abstention", "abstain_threshold")
     lines = [f'name = "{name}"', f'description = "{note}"', ""]
     for key in keys:
         value = getattr(settings, key)
@@ -189,14 +214,10 @@ class _Variants:
         return variant
 
     def _retriever(self, key: tuple[object, ...], owner: ProductionRAG, name: str) -> Retriever:
-        cached = self._retrievers.get((key, name))
-        if cached is not None:
-            return cached
-        dense = self._retrievers.setdefault((key, "dense"), DenseRetriever(owner.store))
-        sparse = self._retrievers.setdefault((key, "bm25"), SparseRetriever(owner.store))
-        if name == "hybrid":
-            return self._retrievers.setdefault((key, name), HybridRetriever(dense, sparse, rrf_k=self.base.rrf_k))
-        return {"dense": dense, "bm25": sparse}[name]
+        """One retriever per (index, name), built through the registry like the app does."""
+        if (key, name) not in self._retrievers:
+            self._retrievers[(key, name)] = RETRIEVERS.build(name, replace(owner.settings, retriever=name), owner.store)
+        return self._retrievers[(key, name)]
 
     def _reranker(self, settings: Settings) -> Reranker:
         if settings.reranker not in self._rerankers:

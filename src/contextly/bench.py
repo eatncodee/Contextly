@@ -21,6 +21,7 @@ from contextly.app import ProductionRAG
 from contextly.config import Settings
 from contextly.domain import RetrievedChunk
 from contextly.evaluation import metrics
+from contextly.evaluation.diagnose import stage_of
 from contextly.evaluation.golden import GoldenItem
 from contextly.generation.generator import declines
 from contextly.indexing.filters import MetadataFilter
@@ -187,24 +188,8 @@ def score_item(rag: ProductionRAG, item: GoldenItem) -> ItemResult:
 
 
 def attribute(result: ItemResult) -> str:
-    """Name the first stage that lost this item, or `ok`.
-
-    retrieval: no candidate held the evidence. rerank: a candidate held it
-    but the top-k did not. refused: the evidence reached the generator and it
-    declined. unsupported: it answered without citing the evidence.
-    hallucinated: it answered a question the corpus cannot answer.
-    """
-    if result.error:
-        return "error"
-    if not result.answerable:
-        return "ok" if result.refused else "hallucinated"
-    if not result.retrieval.get("hit"):
-        return "rerank" if result.candidate_recall else "retrieval"
-    if result.refused:
-        return "refused"
-    if not result.citations.get("citation_recall"):
-        return "unsupported"
-    return "ok"
+    """Name the first stage that lost this item (see `evaluation.diagnose.stage_of`)."""
+    return stage_of(asdict(result))
 
 
 def summarize(items: Sequence[ItemResult]) -> tuple[dict[str, float], dict[str, list[str]]]:

@@ -95,16 +95,20 @@ def main(argv: list[str] | None = None) -> None:
     opt.add_argument("--eta", type=int, default=3)
     opt.add_argument("--quick", action="store_true", help="A 12-config space for a fast check")
     opt.add_argument("--out", type=Path, default=Path("results/optimize.json"))
+    opt.add_argument("--profile-out", type=Path, default=Path("profiles/optimized.toml"))
 
     mine_cmd = sub.add_parser("mine-logs", help="Turn the query audit log into a review queue of likely gaps")
     mine_cmd.add_argument("log", type=Path, help="QUERY_LOG_PATH JSONL")
-    mine_cmd.add_argument("--out", type=Path, default=Path("results/review_queue.jsonl"))
+    mine_cmd.add_argument("--out", type=Path, default=Path(".contextly/review_queue.jsonl"),
+                          help="Holds raw user questions; the default location is git-ignored")
     mine_cmd.add_argument("--low-score", type=float, default=0.3, help="Top score below this counts as low confidence")
 
     promote_cmd = sub.add_parser("promote", help="Append reviewed queue entries to the golden set")
     promote_cmd.add_argument("queue", type=Path)
     promote_cmd.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
     promote_cmd.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
+    promote_cmd.add_argument("--tenant", action="append", default=["public"],
+                             help="Also promote this tenant's questions (repeatable)")
 
     diagnose_cmd = sub.add_parser("diagnose", help="Show which pipeline stage loses each question in a recorded run")
     diagnose_cmd.add_argument("run", type=Path, help="results/runs/<profile>.json")
@@ -146,8 +150,12 @@ def main(argv: list[str] | None = None) -> None:
         from contextly.evaluation.mining import promote, read_log
 
         existing = load_golden(args.golden)
-        rows = promote(read_log(args.queue), {item.id for item in existing})
-        problems = validate([GoldenItem.from_dict(row) for row in rows], args.corpus)
+        rows = promote(read_log(args.queue), {item.id for item in existing}, frozenset(args.tenant))
+        try:
+            candidates = [GoldenItem.from_dict(row) for row in rows]
+        except (KeyError, TypeError, ValueError) as exc:
+            parser.error(f"a reviewed entry is malformed ({type(exc).__name__}: {exc}); evidence needs source and quote")
+        problems = validate(candidates, args.corpus)
         if problems:
             parser.error("reviewed entries are invalid: " + "; ".join(problems[:5]))
         with args.golden.open("a", encoding="utf-8") as stream:
@@ -507,13 +515,15 @@ def _optimize(args: argparse.Namespace, settings) -> None:
         "winner": {"config": result.winner.config, "dev": result.winner.metrics, "test": result.test_metrics,
                    "generalization_gap": result.generalization_gap},
         "pareto": [asdict(trial) for trial in result.pareto],
+        "pareto_rung0": [asdict(trial) for trial in result.pareto_rung0],
         "trials_detail": [asdict(trial) for trial in result.trials],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, default=list) + "\n", encoding="utf-8")
     note = (f"Autopilot winner: dev quality {result.winner.quality:.3f}, held-out test "
             f"{result.test_metrics.get('quality', 0):.3f} over {result.test_size} unseen items.")
-    Path("profiles/optimized.toml").write_text(profile_toml(winner, "optimized", note), encoding="utf-8")
+    args.profile_out.parent.mkdir(parents=True, exist_ok=True)
+    args.profile_out.write_text(profile_toml(winner, "optimized", note), encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "trials_detail"}, indent=2, default=list))
 
 

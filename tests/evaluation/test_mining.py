@@ -62,3 +62,34 @@ def test_promote_turns_only_reviewed_rows_into_golden_items():
     assert items[0]["answerable"] is False and "evidence" not in items[0]
     assert items[1]["evidence"][0]["source"] == "pods.md"
     assert all(item["origin"] == "production-log" for item in items)
+
+
+def test_word_order_and_tenant_keep_questions_apart():
+    queue = mine([
+        {**_record("Can a pod run without a node?", refused=True), "answer": "A"},
+        {**_record("Can a node run without a pod?", refused=True), "answer": "B"},
+        {**_record("What is it?", refused=True), "filters": {"tenant": "acme"}},
+        {**_record("What is it?", refused=True), "filters": {"tenant": "globex"}},
+    ])
+    assert len(queue) == 4
+    assert {item.question: item.system_answer for item in queue}["Can a pod run without a node?"] == "A"
+
+
+def test_reviewer_edits_and_rejections_survive_re_mining(tmp_path: Path):
+    out = tmp_path / "queue.jsonl"
+    write_queue(out, mine([_record("Resize?", refused=True), _record("Junk?", refused=True)]))
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    rows[0]["gold_answer"] = "draft"
+    rows[1]["status"] = "rejected"
+    out.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    write_queue(out, mine([_record("Resize?", refused=True), _record("Junk?", refused=True)]), existing=out)
+    after = {row["question"]: row for row in map(json.loads, out.read_text().splitlines())}
+    assert after["Resize?"]["gold_answer"] == "draft"
+    assert after["Junk?"]["status"] == "rejected"
+    assert promote(list(after.values()), set()) == []
+
+
+def test_private_tenants_are_not_promoted_by_default():
+    rows = [{"id": "R-x", "question": "q", "status": "unanswerable", "tenant": "acme"}]
+    assert promote(rows, set()) == []
+    assert [i["id"] for i in promote(rows, set(), frozenset({"public", "acme"}))] == ["P-x"]
