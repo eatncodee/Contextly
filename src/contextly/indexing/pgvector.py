@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
+from pgvector import Vector
 from psycopg import sql
 from psycopg.types.json import Json
 
@@ -249,7 +250,7 @@ class PgVectorStore:
             """
         ).format(sql.Identifier(self._table))
         rows = [
-            (chunk.id, chunk.text, embedding, Json(chunk.metadata))
+            (chunk.id, chunk.text, Vector(embedding), Json(chunk.metadata))
             for chunk, embedding in zip(chunks, embeddings, strict=True)
         ]
         with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
@@ -312,7 +313,7 @@ class PgVectorStore:
             return []
         limit = min(candidate_k or self.settings.candidate_k, total)
         where_sql, where_params = filters.to_sql() if filters else ("", [])
-        embedding = self.embedder.embed_query(query)
+        embedding = Vector(self.embedder.embed_query(query))
         statement = sql.SQL(
             """
             SELECT id, document, metadata, (embedding <=> %s) AS distance
