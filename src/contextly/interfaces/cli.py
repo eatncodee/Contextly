@@ -96,6 +96,16 @@ def main(argv: list[str] | None = None) -> None:
     opt.add_argument("--quick", action="store_true", help="A 12-config space for a fast check")
     opt.add_argument("--out", type=Path, default=Path("results/optimize.json"))
 
+    mine_cmd = sub.add_parser("mine-logs", help="Turn the query audit log into a review queue of likely gaps")
+    mine_cmd.add_argument("log", type=Path, help="QUERY_LOG_PATH JSONL")
+    mine_cmd.add_argument("--out", type=Path, default=Path("results/review_queue.jsonl"))
+    mine_cmd.add_argument("--low-score", type=float, default=0.3, help="Top score below this counts as low confidence")
+
+    promote_cmd = sub.add_parser("promote", help="Append reviewed queue entries to the golden set")
+    promote_cmd.add_argument("queue", type=Path)
+    promote_cmd.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
+    promote_cmd.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
+
     diagnose_cmd = sub.add_parser("diagnose", help="Show which pipeline stage loses each question in a recorded run")
     diagnose_cmd.add_argument("run", type=Path, help="results/runs/<profile>.json")
 
@@ -119,6 +129,30 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "components":
         print(json.dumps(_components(), indent=2))
+        return
+    if args.command == "mine-logs":
+        from contextly.evaluation.mining import mine, read_log, write_queue
+
+        queue = mine(read_log(args.log), low_score=args.low_score)
+        written = write_queue(args.out, queue, existing=args.out)
+        reasons: dict[str, int] = {}
+        for item in queue:
+            for reason in item.reasons:
+                reasons[reason] = reasons.get(reason, 0) + item.seen
+        print(json.dumps({"queue": str(args.out), "entries": written, "by_reason": reasons}, indent=2))
+        return
+    if args.command == "promote":
+        from contextly.evaluation.golden import GoldenItem, load_golden, validate
+        from contextly.evaluation.mining import promote, read_log
+
+        existing = load_golden(args.golden)
+        rows = promote(read_log(args.queue), {item.id for item in existing})
+        problems = validate([GoldenItem.from_dict(row) for row in rows], args.corpus)
+        if problems:
+            parser.error("reviewed entries are invalid: " + "; ".join(problems[:5]))
+        with args.golden.open("a", encoding="utf-8") as stream:
+            stream.writelines(json.dumps(row) + "\n" for row in rows)
+        print(json.dumps({"promoted": [row["id"] for row in rows], "golden": str(args.golden)}, indent=2))
         return
     if args.command == "diagnose":
         from contextly.evaluation.diagnose import diagnose, render
