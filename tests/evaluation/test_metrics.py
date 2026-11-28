@@ -71,3 +71,29 @@ def test_percentile_nearest_rank():
     assert percentile([10, 20, 30, 40], 50) == 20
     assert percentile([10, 20, 30, 40], 95) == 40
     assert percentile([], 50) == 0.0
+
+
+def test_sibling_sentence_with_shared_vocabulary_is_not_relevant():
+    ingress = Evidence("np.md", "An ingress rule allows traffic from pods in namespaces matching the selector.")
+    egress_chunk = _chunk("e", "An egress rule allows traffic to pods in namespaces matching the selector.", "np.md")
+    assert not covers(egress_chunk, ingress)
+
+
+def test_a_different_feature_state_line_on_the_same_page_is_not_relevant():
+    version = Evidence("p.md", "*Feature state: Kubernetes v1.21 [stable]*")
+    other = _chunk("o", "## Other feature\n\n*Feature state: Kubernetes v1.25 [stable]*", "p.md")
+    same = _chunk("s", "## Immutable\n\n*Feature state: Kubernetes v1.21 [stable]*", "p.md")
+    assert not covers(other, version)
+    assert covers(same, version)
+
+
+def test_alternative_evidence_on_another_page_counts():
+    evidence = Evidence("a.md", QUOTE, alternatives=(Evidence("b.md", QUOTE),))
+    assert covers(_chunk("b", QUOTE, source="b.md"), evidence)
+
+
+def test_ndcg_with_half_the_evidence_is_below_one():
+    second = Evidence("rs.md", "Deployments manage ReplicaSets and provide declarative updates to Pods along with features.")
+    scores = retrieval_scores([_chunk("a", QUOTE), _chunk("x", QUOTE)], [EVIDENCE, second])
+    assert scores["recall"] == 0.5
+    assert scores["ndcg"] == 0.5

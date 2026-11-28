@@ -1,9 +1,14 @@
 """Deterministic retrieval and answer metrics. Pure functions, no model calls.
 
-Relevance is judged against verbatim evidence, not chunk ids: a chunk is
-relevant to an evidence quote when it comes from the same source and holds
-at least `COVERAGE` of the quote's word 3-grams. A quote split across two
-chunks therefore credits each half, and every chunker is scored the same way.
+Relevance is judged against verbatim evidence, not chunk ids. A chunk is
+relevant to an evidence quote when it comes from the same source (or from
+one of the quote's listed alternatives) and contains an unbroken, in-order
+run of the quote's words at least `required_run(n)` long, where n is the
+quote's length in words: half the quote, but never fewer than
+min(n, 8) words. Short quotes such as a feature-state line must therefore
+match exactly, a sibling sentence that merely shares vocabulary does not
+count, and a quote split across two chunks still credits the chunk holding
+its larger half.
 """
 
 from __future__ import annotations
@@ -17,28 +22,47 @@ from contextly.domain import RetrievedChunk
 from contextly.evaluation.golden import Evidence
 from contextly.text import content_tokens, sentences, tokenize
 
-COVERAGE = 0.5
 _CITATION = re.compile(r"\s*\[[^\[\]]*\|[^\[\]]*\|[^\[\]]*\]")
 
 
-def shingles(text: str, n: int = 3) -> set[tuple[str, ...]]:
-    tokens = tokenize(text)
-    if len(tokens) < n:
-        return {tuple(tokens)} if tokens else set()
-    return {tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
+def required_run(words: int) -> int:
+    return max(math.ceil(0.5 * words), min(words, 8))
+
+
+def longest_run(quote_tokens: Sequence[str], chunk_tokens: Sequence[str]) -> int:
+    """Length of the longest contiguous run of `quote_tokens` that appears contiguously in `chunk_tokens`."""
+    if not quote_tokens or not chunk_tokens:
+        return 0
+    best = 0
+    previous = [0] * (len(chunk_tokens) + 1)
+    for q in quote_tokens:
+        current = [0] * (len(chunk_tokens) + 1)
+        for j, c in enumerate(chunk_tokens, start=1):
+            if q == c:
+                current[j] = previous[j - 1] + 1
+                if current[j] > best:
+                    best = current[j]
+        previous = current
+    return best
 
 
 def evidence_coverage(chunk_text: str, quote: str) -> float:
-    wanted = shingles(quote)
+    """Longest contiguous run of the quote in the chunk, as a share of the quote."""
+    wanted = tokenize(quote)
     if not wanted:
         return 0.0
-    return len(wanted & shingles(chunk_text)) / len(wanted)
+    return longest_run(wanted, tokenize(chunk_text)) / len(wanted)
+
+
+def _matches(chunk: RetrievedChunk, evidence: Evidence) -> bool:
+    if str(chunk.metadata.get("source", "")) != evidence.source:
+        return False
+    wanted = tokenize(evidence.quote)
+    return bool(wanted) and longest_run(wanted, tokenize(chunk.text)) >= required_run(len(wanted))
 
 
 def covers(chunk: RetrievedChunk, evidence: Evidence) -> bool:
-    if str(chunk.metadata.get("source", "")) != evidence.source:
-        return False
-    return evidence_coverage(chunk.text, evidence.quote) >= COVERAGE
+    return any(_matches(chunk, option) for option in (evidence, *evidence.alternatives))
 
 
 def relevance_matrix(chunks: Sequence[RetrievedChunk], evidence: Sequence[Evidence]) -> list[list[bool]]:
@@ -47,22 +71,28 @@ def relevance_matrix(chunks: Sequence[RetrievedChunk], evidence: Sequence[Eviden
 
 
 def retrieval_scores(chunks: Sequence[RetrievedChunk], evidence: Sequence[Evidence]) -> dict[str, float]:
-    """hit, recall, precision, MRR, and nDCG at k = len(chunks), with binary relevance."""
+    """hit, recall, precision, MRR, and nDCG at k = len(chunks).
+
+    nDCG credits each evidence item once, at the first rank that covers it,
+    against an ideal where every evidence item is found at rank 1, so it
+    never exceeds 1 and finding half the evidence cannot score a perfect 1.
+    """
     if not evidence:
         return {}
     matrix = relevance_matrix(chunks, evidence)
     relevant = [any(row) for row in matrix]
-    found = [any(matrix[i][j] for i in range(len(chunks))) for j in range(len(evidence))]
+    first_rank = [
+        next((i + 1 for i in range(len(chunks)) if matrix[i][j]), 0) for j in range(len(evidence))
+    ]
+    found = [rank > 0 for rank in first_rank]
     first = next((rank for rank, flag in enumerate(relevant, start=1) if flag), 0)
-    dcg = sum(1.0 / math.log2(rank + 1) for rank, flag in enumerate(relevant, start=1) if flag)
-    ideal_hits = min(len(chunks), len(evidence)) or 1
-    idcg = sum(1.0 / math.log2(rank + 1) for rank in range(1, ideal_hits + 1))
+    dcg = sum(1.0 / math.log2(rank + 1) for rank in first_rank if rank)
     return {
         "hit": 1.0 if any(found) else 0.0,
         "recall": sum(found) / len(evidence),
         "precision": (sum(relevant) / len(chunks)) if chunks else 0.0,
         "mrr": (1.0 / first) if first else 0.0,
-        "ndcg": min(1.0, dcg / idcg),
+        "ndcg": dcg / len(evidence),
     }
 
 

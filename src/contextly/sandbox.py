@@ -2,17 +2,22 @@
 
 An eval run, a benchmark, or a test ingests into a sandbox instead of the
 caller's collection. The sandbox is removed when the `with` block exits,
-including on an exception. A process that dies before cleanup leaves a
-manifest with an expiry time; `sweep` removes every expired sandbox, and
-opening a new sandbox sweeps first, so leaked indexes cannot accumulate
-disk or database cost.
+including on an exception. While a sandbox is open, a heartbeat renews its
+expiry, so a run longer than the TTL is never swept by a concurrent run. A
+process that dies stops the heartbeat and leaves a manifest that expires;
+`sweep` removes every expired sandbox directory, and opening a new sandbox
+sweeps first, so leaked local indexes cannot accumulate. Remote state (a
+pgvector table) is dropped by `on_close`; a table leaked by a killed
+process is not swept and must be dropped by hand.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -58,9 +63,13 @@ def sandbox(
     """
     sweep(root, clock=clock)
     box = _create(root, ttl_seconds, clock)
+    stop = threading.Event()
+    beat = threading.Thread(target=_heartbeat, args=(box, ttl_seconds, clock, stop), daemon=True)
+    beat.start()
     try:
         yield box
     finally:
+        stop.set()
         try:
             if on_close is not None:
                 on_close(box)
@@ -90,13 +99,26 @@ def sweep(root: Path = DEFAULT_ROOT, clock: Callable[[], float] = time.time) -> 
     return removed
 
 
+def _heartbeat(box: Sandbox, ttl_seconds: float, clock: Callable[[], float], stop: threading.Event) -> None:
+    while not stop.wait(max(1.0, ttl_seconds / 4)):
+        _write_manifest(box.path, box.id, clock(), clock() + ttl_seconds)
+
+
+def _write_manifest(path: Path, box_id: str, created: float, expires: float) -> None:
+    manifest = path / MANIFEST
+    tmp = manifest.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps({"id": box_id, "created_at": created, "expires_at": expires}), encoding="utf-8")
+        os.replace(tmp, manifest)
+    except OSError:
+        return  # the sandbox was removed while the heartbeat was writing
+
+
 def _create(root: Path, ttl_seconds: float, clock: Callable[[], float]) -> Sandbox:
     box_id = uuid.uuid4().hex[:12]
     path = root / box_id
     path.mkdir(parents=True)
     created = clock()
     box = Sandbox(id=box_id, path=path, expires_at=created + ttl_seconds)
-    (path / MANIFEST).write_text(
-        json.dumps({"id": box_id, "created_at": created, "expires_at": box.expires_at}), encoding="utf-8"
-    )
+    _write_manifest(path, box_id, created, box.expires_at)
     return box

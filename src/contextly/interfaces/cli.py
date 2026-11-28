@@ -364,7 +364,9 @@ def _gate(parser: argparse.ArgumentParser, args: argparse.Namespace, settings) -
     profile = settings.with_profile(args.profile_file)
     run = run_benchmark([profile], args.corpus, items, progress=lambda m: print(m, file=sys.stderr))[0]
     fingerprint = dataset_fingerprint(args.golden)
-    if args.update_baseline or not args.baseline.exists():
+    if not args.update_baseline and not args.baseline.exists():
+        parser.error(f"no baseline at {args.baseline}; record one deliberately with --update-baseline")
+    if args.update_baseline:
         args.baseline.parent.mkdir(parents=True, exist_ok=True)
         args.baseline.write_text(
             json.dumps({"profile": run.profile, "dataset_fingerprint": fingerprint, "metrics": run.summary}, indent=2)
@@ -374,14 +376,15 @@ def _gate(parser: argparse.ArgumentParser, args: argparse.Namespace, settings) -
         print(f"baseline written to {args.baseline}")
         return
     baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-    if baseline.get("dataset_fingerprint") != fingerprint:
-        print("warning: golden set changed since the baseline was recorded", file=sys.stderr)
     checks = compare(baseline["metrics"], run.summary, args.tolerance)
     report = render(checks, run.profile, args.tolerance)
+    stale = baseline.get("dataset_fingerprint") != fingerprint
+    if stale:
+        report += "\n**The golden set changed since the baseline was recorded.** Re-record it with `--update-baseline`.\n"
     print(report)
     if args.report:
         args.report.write_text(report, encoding="utf-8")
-    if any(check.regressed for check in checks):
+    if stale or any(check.regressed for check in checks):
         raise SystemExit(1)
 
 

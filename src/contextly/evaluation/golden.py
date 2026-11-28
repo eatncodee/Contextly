@@ -15,8 +15,19 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Evidence:
+    """A verbatim quote that answers the question, plus other places that state the same fact."""
+
     source: str
     quote: str
+    alternatives: tuple[Evidence, ...] = ()
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> Evidence:
+        return cls(
+            source=str(raw["source"]),
+            quote=str(raw["quote"]),
+            alternatives=tuple(cls.from_dict(alt) for alt in raw.get("alternatives") or []),
+        )
 
 
 @dataclass(frozen=True)
@@ -37,7 +48,7 @@ class GoldenItem:
             question=str(raw["question"]),
             answerable=bool(raw["answerable"]),
             answer=str(raw.get("answer") or ""),
-            evidence=tuple(Evidence(str(e["source"]), str(e["quote"])) for e in raw.get("evidence") or []),
+            evidence=tuple(Evidence.from_dict(e) for e in raw.get("evidence") or []),
             category=str(raw.get("category") or ""),
             difficulty=str(raw.get("difficulty") or ""),
             filters={str(k): str(v) for k, v in (raw.get("filters") or {}).items()},
@@ -71,7 +82,7 @@ def validate(items: list[GoldenItem], corpus: Path) -> list[str]:
             problems.append(f"{item.id}: unanswerable but has evidence")
         if item.answerable and not item.answer.strip():
             problems.append(f"{item.id}: answerable but has no gold answer")
-        for evidence in item.evidence:
+        for evidence in (e for main in item.evidence for e in (main, *main.alternatives)):
             if evidence.source not in cache:
                 file = corpus / evidence.source
                 cache[evidence.source] = file.read_text(encoding="utf-8") if file.is_file() else None

@@ -17,7 +17,6 @@ HIGHER_IS_BETTER = (
     "mrr@k",
     "ndcg@k",
     "citation_support",
-    "citation_validity",
     "answer_f1",
     "refusal_accuracy",
 )
@@ -37,9 +36,13 @@ class Check:
 
 
 def compare(baseline: Mapping[str, float], current: Mapping[str, float], tolerance: float) -> list[Check]:
+    """One check per gated metric in the baseline. A metric the current run lost is a regression."""
     checks: list[Check] = []
     for metric in (*HIGHER_IS_BETTER, *LOWER_IS_BETTER):
-        if metric not in baseline or metric not in current:
+        if metric not in baseline:
+            continue
+        if metric not in current:
+            checks.append(Check(metric, float(baseline[metric]), float("nan"), regressed=True))
             continue
         before, after = float(baseline[metric]), float(current[metric])
         worse = (before - after) if metric in HIGHER_IS_BETTER else (after - before)

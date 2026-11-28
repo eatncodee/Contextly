@@ -23,5 +23,10 @@ def test_rise_in_a_lower_is_better_metric_fails():
     assert [check.metric for check in checks if check.regressed] == ["false_refusal_rate"]
 
 
-def test_metrics_missing_on_either_side_are_skipped():
-    assert [check.metric for check in compare({"quality": 1.0}, {"recall@k": 1.0}, 0.0)] == []
+def test_a_metric_only_the_current_run_reports_is_not_gated():
+    assert compare({}, {"recall@k": 1.0}, 0.0) == []
+
+
+def test_a_metric_missing_from_the_current_run_is_a_regression():
+    checks = compare({"quality": 0.5, "recall@k": 0.6}, {"quality": 0.5}, tolerance=0.02)
+    assert [check.metric for check in checks if check.regressed] == ["recall@k"]
