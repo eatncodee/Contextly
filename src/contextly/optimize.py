@@ -14,10 +14,8 @@ frontier, because the best configuration is not always the one to ship.
 from __future__ import annotations
 
 import copy
-import hashlib
 import itertools
 import math
-from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
@@ -27,7 +25,7 @@ from typing import Any
 from contextly.app import ProductionRAG
 from contextly.bench import index_key, score_item, summarize
 from contextly.config import Settings
-from contextly.evaluation.golden import GoldenItem
+from contextly.evaluation.golden import GoldenItem, stable_split
 from contextly.generation.reranker import Reranker, build_reranker
 from contextly.retrieval.base import DenseRetriever, HybridRetriever, Retriever, SparseRetriever
 from contextly.sandbox import DEFAULT_ROOT, sandbox
@@ -70,19 +68,9 @@ class SearchResult:
         return round(self.winner.quality - float(self.test_metrics.get("quality", 0.0)), 4)
 
 
-def split(items: Sequence[GoldenItem], test_fraction: float = 0.25, salt: str = "contextly") -> tuple[list[GoldenItem], list[GoldenItem]]:
-    """Stable stratified split: within each (answerable, category) stratum, order by a salted hash of the id."""
-    strata: dict[tuple[bool, str], list[GoldenItem]] = defaultdict(list)
-    for item in items:
-        strata[(item.answerable, item.category)].append(item)
-    dev: list[GoldenItem] = []
-    test: list[GoldenItem] = []
-    for group in strata.values():
-        ordered = sorted(group, key=lambda item: _hash(salt, item.id))
-        cut = round(len(ordered) * test_fraction)
-        test.extend(ordered[:cut])
-        dev.extend(ordered[cut:])
-    return sorted(dev, key=lambda i: _hash(salt, i.id)), sorted(test, key=lambda i: _hash(salt, i.id))
+def split(items: Sequence[GoldenItem], test_fraction: float = 0.25) -> tuple[list[GoldenItem], list[GoldenItem]]:
+    """The same stable stratified split `calibrate` uses."""
+    return stable_split(list(items), test_fraction)
 
 
 def configurations(space: Mapping[str, Sequence[object]]) -> list[dict[str, object]]:
@@ -219,7 +207,3 @@ class _Variants:
 def _trial(rag: ProductionRAG, config: dict[str, object], rung: int, subset: Sequence[GoldenItem]) -> Trial:
     summary, _ = summarize([score_item(rag, item) for item in subset])
     return Trial(config=config, rung=rung, items=len(subset), metrics=summary)
-
-
-def _hash(salt: str, text: str) -> str:
-    return hashlib.sha256(f"{salt}:{text}".encode()).hexdigest()
