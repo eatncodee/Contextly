@@ -37,6 +37,7 @@ class Finding(TypedDict):
 
 
 class AgentState(TypedDict, total=False):
+    principal: Principal
     run_id: str
     thread_id: str
     message: str
@@ -72,7 +73,6 @@ class ResearchAgent:
         max_steps: int = 4,
         max_tokens: int | None = None,
     ) -> None:
-        from langgraph.checkpoint.memory import InMemorySaver
         from langgraph.graph import END, START, StateGraph
 
         self.rag = rag
@@ -80,7 +80,6 @@ class ResearchAgent:
         self.memory = memory
         self.max_steps = max_steps
         self.max_tokens = max_tokens
-        self._principal: Principal = ANONYMOUS
         graph = StateGraph(AgentState)
         graph.add_node("load_memory", self._load_memory)
         graph.add_node("plan", self._plan)
@@ -93,14 +92,13 @@ class ResearchAgent:
         graph.add_conditional_edges("research", self._next, {"research": "research", "compose": "compose"})
         graph.add_edge("compose", "save_memory")
         graph.add_edge("save_memory", END)
-        self.graph = graph.compile(checkpointer=InMemorySaver())
+        self.graph = graph.compile()
 
     def ask(self, message: str, thread_id: str | None = None, principal: Principal = ANONYMOUS) -> AgentAnswer:
-        self._principal = principal
         run_id = uuid.uuid4().hex[:12]
         thread = thread_id or uuid.uuid4().hex[:12]
-        state: AgentState = {"run_id": run_id, "thread_id": thread, "message": message, "trace": []}
-        final = self.graph.invoke(state, config={"configurable": {"thread_id": run_id}})
+        state: AgentState = {"run_id": run_id, "thread_id": thread, "message": message, "trace": [], "principal": principal}
+        final = self.graph.invoke(state)
         by_id = {citation["chunk_id"]: citation for citation in final.get("citations", [])}
         return AgentAnswer(
             run_id=run_id,
@@ -114,7 +112,7 @@ class ResearchAgent:
         )
 
     def _load_memory(self, state: AgentState) -> AgentState:
-        turns = self.memory.history(state["thread_id"], self._principal.tenant)
+        turns = self.memory.history(state["thread_id"], state["principal"].tenant)
         return {"history": [{"role": t.role, "content": t.content} for t in turns], "trace": [*state["trace"], f"memory: {len(turns)} turns"]}
 
     def _plan(self, state: AgentState) -> AgentState:
@@ -130,7 +128,7 @@ class ResearchAgent:
         question = state["questions"][state["cursor"]]
         finding: Finding = {"question": question, "answer": NO_INFORMATION, "refused": True, "citations": [], "tokens": 0, "error": ""}
         try:
-            result = self.rag.query(question, principal=self._principal)
+            result = self.rag.query(question, principal=state["principal"])
             finding["answer"] = result.answer
             finding["refused"] = declines(result.answer)
             finding["citations"] = [citation.as_dict() for citation in result.citations]
@@ -171,7 +169,7 @@ class ResearchAgent:
                 "trace": [*state["trace"], f"compose: {len(answered)}/{len(state['questions'])} answered"]}
 
     def _save_memory(self, state: AgentState) -> AgentState:
-        tenant = self._principal.tenant
+        tenant = state["principal"].tenant
         self.memory.append(state["thread_id"], tenant, "user", state["message"])
         self.memory.append(state["thread_id"], tenant, "assistant", state["answer"], state.get("citations", []))
         trace = [*state["trace"], "memory: saved"]
@@ -179,7 +177,7 @@ class ResearchAgent:
         return {"trace": trace}
 
     def _persist(self, state: AgentState, status: str, trace: list[str]) -> None:
-        self.memory.record_run(state["run_id"], state["thread_id"], self._principal.tenant, state["message"], status, trace)
+        self.memory.record_run(state["run_id"], state["thread_id"], state["principal"].tenant, state["message"], status, trace)
 
 
 def build_agent(rag: ProductionRAG, memory: ConversationMemory | None = None) -> ResearchAgent:

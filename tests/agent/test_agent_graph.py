@@ -87,3 +87,28 @@ def test_a_failing_tool_call_is_recorded_not_raised(rag: ProductionRAG, monkeypa
 def test_agent_runs_inside_the_callers_tenant(rag: ProductionRAG):
     reply = _agent(rag).ask("What does a DaemonSet ensure?", principal=Principal(tenant="globex"))
     assert reply.answer == NO_INFORMATION
+
+
+def test_concurrent_asks_on_one_agent_keep_their_own_tenant(rag: ProductionRAG, monkeypatch):
+    import threading
+
+    seen: list[tuple[str, str]] = []
+    original = rag.query
+    gate = threading.Barrier(2)
+
+    def spy(question, principal=None, **kwargs):
+        gate.wait(timeout=5)
+        seen.append((question, principal.tenant))
+        return original(question, principal=principal, **kwargs)
+
+    monkeypatch.setattr(rag, "query", spy)
+    agent = _agent(rag)
+    threads = [
+        threading.Thread(target=agent.ask, args=(f"question from {tenant}?",), kwargs={"principal": Principal(tenant=tenant)})
+        for tenant in ("acme", "globex")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(seen) == [("question from acme?", "acme"), ("question from globex?", "globex")]
