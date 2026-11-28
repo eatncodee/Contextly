@@ -26,6 +26,7 @@ from contextly.evaluation.golden import Evidence, GoldenItem
 from contextly.evaluation.metrics import covers
 from contextly.generation.generator import declines
 from contextly.sandbox import DEFAULT_ROOT, sandbox
+from contextly.text import content_tokens
 
 PARTIAL_DECLINE = "do not contain information about"
 
@@ -63,20 +64,41 @@ class TaskResult:
 
 
 def compound_tasks(items: Sequence[GoldenItem], count: int = 20, mixed: int = 8) -> list[AgentTask]:
-    """Deterministic pairs: consecutive answerable items from different pages, then answerable+unanswerable."""
+    """Deterministic compound and mixed tasks.
+
+    Compound: pairs of single-evidence answerable items from different pages,
+    taken until `count` tasks exist. Mixed: an answerable item plus an
+    unanswerable one, preferring near-misses and skipping unanswerables whose
+    opening words repeat one already used, so the set is not one pricing
+    question asked four ways.
+    """
     answerable = [item for item in items if item.answerable and len(item.evidence) == 1]
-    unanswerable = [item for item in items if not item.answerable]
     tasks: list[AgentTask] = []
     stride = max(1, len(answerable) // (count + 1))
-    for index in range(count):
-        first, second = answerable[index * stride], answerable[(index * stride + stride // 2 + 1) % len(answerable)]
-        if first.evidence[0].source == second.evidence[0].source:
+    offset = 0
+    while len(tasks) < count and offset < len(answerable) * 2:
+        first = answerable[offset % len(answerable)]
+        second = answerable[(offset + stride // 2 + 1) % len(answerable)]
+        offset += stride
+        if first.evidence[0].source == second.evidence[0].source or first.id == second.id:
             continue
         parts = (Part(first.question, True, first.evidence), Part(second.question, True, second.evidence))
         tasks.append(AgentTask(f"C-{first.id}+{second.id}", "compound", (parts,)))
-    for index in range(min(mixed, len(unanswerable))):
+    unanswerable = sorted(
+        (item for item in items if not item.answerable), key=lambda item: (item.category != "near-miss", item.id)
+    )
+    seen_openings: set[tuple[str, ...]] = set()
+    picked: list[GoldenItem] = []
+    for item in unanswerable:
+        opening = tuple(content_tokens(item.question)[:3])
+        if opening in seen_openings:
+            continue
+        seen_openings.add(opening)
+        picked.append(item)
+        if len(picked) == mixed:
+            break
+    for index, bad in enumerate(picked):
         good = answerable[(index * 7 + 3) % len(answerable)]
-        bad = unanswerable[index * max(1, len(unanswerable) // mixed)]
         parts = (Part(good.question, True, good.evidence), Part(bad.question, False))
         tasks.append(AgentTask(f"M-{good.id}+{bad.id}", "mixed", (parts,)))
     return tasks
@@ -98,7 +120,8 @@ def load_followups(path: Path) -> list[AgentTask]:
             )
             for turn in raw["turns"]
         )
-        tasks.append(AgentTask(str(raw["id"]), "follow-up", turns))
+        kind = "follow-up" if turns[-1][0].answerable else "follow-up-decline"
+        tasks.append(AgentTask(str(raw["id"]), kind, turns))
     return tasks
 
 
@@ -114,7 +137,7 @@ def run_agent_eval(
         rag.ingest(corpus)
         for task in tasks:
             results.append(_run(build_agent(rag, ConversationMemory(":memory:")), task, memory=True))
-            if task.kind == "follow-up":
+            if task.kind.startswith("follow-up"):
                 results.append(_run(build_agent(rag, ConversationMemory(":memory:")), task, memory=False))
     return results
 
@@ -122,7 +145,7 @@ def run_agent_eval(
 def summarize(results: Sequence[TaskResult]) -> dict[str, dict[str, float]]:
     groups: dict[str, list[TaskResult]] = {}
     for result in results:
-        key = result.kind if result.kind != "follow-up" else f"follow-up ({'memory' if result.memory else 'no memory'})"
+        key = result.kind if not result.kind.startswith("follow-up") else f"{result.kind} ({'memory' if result.memory else 'no memory'})"
         groups.setdefault(key, []).append(result)
     groups["all (memory on)"] = [result for result in results if result.memory]
     summary: dict[str, dict[str, float]] = {}
@@ -149,19 +172,24 @@ def _run(agent: ResearchAgent, task: AgentTask, memory: bool) -> TaskResult:
     declined_ok = True
     hallucinated = False
     found = 0
+    scored_turns = task.turns[-1:] if task.kind.startswith("follow-up") else task.turns
     for turn in task.turns:
         message = " ".join(part.message for part in turn)
         reply = agent.ask(message, thread_id=thread if memory else None)
         thread = reply.thread_id
         steps += sum(1 for line in reply.trace if line.startswith("research"))
         answer, trace = reply.answer, reply.trace
+        if turn not in scored_turns:
+            continue
         cited = [_as_chunk(citation) for citation in reply.citations]
+        whole_refusal = declines(reply.answer) and PARTIAL_DECLINE not in reply.answer.lower()
         for part in turn:
             if part.answerable:
                 expected.extend(part.evidence)
                 found += sum(1 for evidence in part.evidence if any(covers(chunk, evidence) for chunk in cited))
             else:
-                ok = declines(reply.answer) or PARTIAL_DECLINE in reply.answer.lower()
+                alone = len(turn) == 1
+                ok = (alone and whole_refusal) or declined_by_name(reply.answer, part.message)
                 declined_ok = declined_ok and ok
                 hallucinated = hallucinated or not ok
     return TaskResult(
@@ -176,6 +204,23 @@ def _run(agent: ResearchAgent, task: AgentTask, memory: bool) -> TaskResult:
         answer=answer,
         trace=trace,
     )
+
+
+def declined_by_name(answer: str, question: str) -> bool:
+    """True when the answer's partial-decline sentence names this question.
+
+    A bare "do not contain information about" elsewhere in the answer is not
+    enough: the decline must cover at least 80% of the question's content
+    words, so an agent that answers the unanswerable part and declines some
+    other part does not pass.
+    """
+    lowered = answer.lower()
+    marker = lowered.find(PARTIAL_DECLINE)
+    if marker < 0:
+        return False
+    named = set(content_tokens(lowered[marker:]))
+    wanted = set(content_tokens(question))
+    return bool(wanted) and len(wanted & named) / len(wanted) >= 0.8
 
 
 def _as_chunk(citation: Citation) -> RetrievedChunk:

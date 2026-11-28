@@ -39,3 +39,14 @@ def test_duplicate_ids_are_rejected(tmp_path: Path):
     golden = _write(tmp_path / "g.jsonl", [{"id": "1", "question": "q", "answerable": False}] * 2)
     with pytest.raises(ValueError, match="duplicate ids 1"):
         load_golden(golden)
+
+
+def test_stable_split_is_order_independent_and_keeps_strata():
+    from contextly.evaluation.golden import GoldenItem, stable_split
+
+    items = [GoldenItem(id=f"q{i}", question="q", answerable=i % 4 != 0, category=("a", "b")[i % 2]) for i in range(80)]
+    dev, test = stable_split(items)
+    again, _ = stable_split(list(reversed(items)))
+    assert [i.id for i in dev] == [i.id for i in again]
+    assert {i.id for i in dev}.isdisjoint({i.id for i in test})
+    assert sum(not i.answerable for i in test) == 5

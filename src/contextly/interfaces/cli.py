@@ -90,6 +90,8 @@ def main(argv: list[str] | None = None) -> None:
 
     calibrate = sub.add_parser("calibrate", help="Sweep abstention thresholds over a recorded bench run")
     calibrate.add_argument("run", type=Path, help="results/runs/<profile>.json")
+    calibrate.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"),
+                           help="Choose the threshold on its dev split and report the held-out test split")
 
     golden = sub.add_parser("golden-check", help="Validate that every gold quote exists in its source file")
     golden.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
@@ -110,11 +112,23 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "calibrate":
         from dataclasses import asdict
 
-        from contextly.evaluation.calibration import choose, sweep
+        from contextly.evaluation.calibration import choose, operating_point, sweep
+        from contextly.evaluation.golden import load_golden, stable_split
 
-        points = sweep(json.loads(args.run.read_text(encoding="utf-8")))
+        details = json.loads(args.run.read_text(encoding="utf-8"))
+        dev_items, test_items = stable_split(load_golden(args.golden))
+        dev_ids, test_ids = {i.id for i in dev_items}, {i.id for i in test_items}
+        dev_rows = [row for row in details if row.get("id") in dev_ids]
+        test_rows = [row for row in details if row.get("id") in test_ids]
+        points = sweep(dev_rows)
         best = choose(points)
-        print(json.dumps({"recommended": asdict(best), "curve": [asdict(point) for point in points]}, indent=2))
+        held_out = operating_point(test_rows, best.threshold)
+        print(json.dumps({
+            "chosen_on": f"dev ({len(dev_rows)} items)",
+            "recommended": asdict(best),
+            "held_out_test": {"items": len(test_rows), **asdict(held_out)},
+            "dev_curve": [asdict(point) for point in points],
+        }, indent=2))
         return
     if args.command == "golden-check":
         _golden_check(args.golden, args.corpus)
