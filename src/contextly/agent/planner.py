@@ -99,13 +99,15 @@ def _topic(history: Sequence[Turn]) -> str | None:
         break
     start = cited_at if cited_at is not None else len(history)
     for turn in reversed(history[:start]):
-        if turn.role == "user":
-            words = [
-                word
-                for word in sorted(content_tokens(turn.content), key=len, reverse=True)
-                if word not in _ANAPHORA
-            ][:3]
-            return " ".join(words) or None
+        if turn.role != "user":
+            continue
+        words = [
+            word
+            for word in sorted(content_tokens(turn.content), key=len, reverse=True)
+            if word not in _ANAPHORA
+        ][:3]
+        if words:
+            return " ".join(words)
     return None
 
 

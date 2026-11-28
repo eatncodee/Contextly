@@ -110,6 +110,14 @@ def test_ndcg_reaches_one_when_every_evidence_item_is_found():
     assert math.isclose(scores["ndcg"], 1.0)
 
 
+def test_ndcg_never_exceeds_one_when_one_chunk_covers_two_items():
+    second = Evidence("rs.md", "Deployments manage ReplicaSets and provide declarative updates to Pods along with features.")
+    both = _chunk("a", f"{QUOTE} {second.quote}")
+    scores = retrieval_scores([both], [EVIDENCE, second])
+    assert scores["recall"] == 1.0
+    assert scores["ndcg"] == 1.0
+
+
 def test_a_split_nine_word_quote_credits_the_chunk_with_half_of_it():
     words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota"]
     evidence = Evidence("s.md", " ".join(words))

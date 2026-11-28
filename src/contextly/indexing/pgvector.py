@@ -35,6 +35,7 @@ class PgVectorStore:
         self._dsn: str = settings.database_url
         self._table = _table_name(settings.collection_name)
         self._lock = threading.RLock()
+        self._iterative_scan = False
         self._connect()
         self._open_collection()
 
@@ -50,8 +51,6 @@ class PgVectorStore:
                 "Check DATABASE_URL and that Postgres is reachable."
             ) from exc
         register_vector(self._conn)
-        row = self._conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'").fetchone()
-        self._iterative_scan = _version(row[0] if row else "0") >= (0, 8)
 
     def _open_collection(self) -> None:
         with self._lock:
@@ -62,6 +61,10 @@ class PgVectorStore:
                     "Postgres refused CREATE EXTENSION vector. "
                     "Install pgvector and allow the extension on this database."
                 ) from exc
+            row = self._conn.execute(
+                "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+            ).fetchone()
+            self._iterative_scan = _version(row[0] if row else "0") >= (0, 8)
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS contextly_revisions (
@@ -293,6 +296,8 @@ class PgVectorStore:
             with self._conn.cursor() as cursor:
                 self._bump(cursor)
             self._conn.close()
+        self._connect()
+        self._open_collection()
         return Path(f"pgvector:{self.settings.collection_name}")
 
     def search(

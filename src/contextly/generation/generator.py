@@ -25,7 +25,7 @@ from contextly.text import query_coverage, sentences
 logger = logging.getLogger(__name__)
 
 NO_INFORMATION = "No. The indexed documents do not contain information about that."
-_FENCE = re.compile(r"</?document\b[^>]*>", re.IGNORECASE)
+_FENCE = re.compile(r"<\s*/?\s*document\b[^>]*>", re.IGNORECASE)
 
 @dataclass
 class GeneratedAnswer:
@@ -156,7 +156,7 @@ def format_context(chunks: list[RetrievedChunk], style: str = "plain") -> str:
         cite = chunk.citation
         while _FENCE.search(cite):
             cite = _FENCE.sub("", cite)
-        cite = cite.replace('"', "'").replace("<", "&lt;").replace(">", "&gt;")
+        cite = cite.replace("&", "&amp;").replace('"', "'").replace("<", "&lt;").replace(">", "&gt;")
         blocks.append(f'<document cite="[{cite}]">\n{body}\n</document>')
     return "\n\n".join(blocks)
 

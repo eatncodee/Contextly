@@ -75,7 +75,8 @@ def retrieval_scores(chunks: Sequence[RetrievedChunk], evidence: Sequence[Eviden
 
     nDCG credits each evidence item once, at the first rank that covers it,
     against an ideal where each of the top min(k, len(evidence)) ranks holds
-    one evidence item, so a perfect ranking scores 1.
+    one evidence item. The score is clamped at 1 so a single chunk covering
+    several evidence items cannot exceed a perfect ranking.
     """
     if not evidence:
         return {}
@@ -93,7 +94,7 @@ def retrieval_scores(chunks: Sequence[RetrievedChunk], evidence: Sequence[Eviden
         "recall": sum(found) / len(evidence),
         "precision": (sum(relevant) / len(chunks)) if chunks else 0.0,
         "mrr": (1.0 / first) if first else 0.0,
-        "ndcg": (dcg / ideal) if ideal else 0.0,
+        "ndcg": min(dcg / ideal, 1.0) if ideal else 0.0,
     }
 
 

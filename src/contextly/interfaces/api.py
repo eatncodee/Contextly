@@ -69,8 +69,10 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         if length and length.isdigit() and int(length) > rag.settings.max_upload_bytes:
             return JSONResponse({"detail": "request body too large"}, status_code=413, headers={"x-request-id": request_id})
         address = f"ip:{request.client.host if request.client else 'unknown'}"
-        unauthenticated = keys is None or keys.resolve(request.headers.get("x-api-key")) is None
-        if unauthenticated and not pre_limiter.allow(address):
+        resolved = keys.resolve(request.headers.get("x-api-key")) if keys is not None else None
+        request.state.key_principal = resolved
+        carries_body = request.method in {"POST", "PUT", "PATCH"}
+        if carries_body and (keys is None or resolved is None) and not pre_limiter.allow(address):
             return JSONResponse({"detail": "rate limit exceeded"}, status_code=429, headers={"x-request-id": request_id})
         response = await call_next(request)
         response.headers["x-request-id"] = request_id
@@ -84,7 +86,11 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         the client address's bucket.
         """
         address = f"ip:{request.client.host if request.client else 'unknown'}"
-        found = Principal(can_write=True) if keys is None else keys.resolve(request.headers.get("x-api-key"))
+        found = (
+            Principal(can_write=True)
+            if keys is None
+            else getattr(request.state, "key_principal", None) or keys.resolve(request.headers.get("x-api-key"))
+        )
         bucket = address if found is None or keys is None else f"key:{found.key_id}"
         if not limiter.allow(bucket):
             raise HTTPException(status_code=429, detail="rate limit exceeded")
@@ -108,7 +114,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
 
     @app.get("/documents")
     def documents(caller: Principal = Depends(principal)) -> dict:
-        listed = rag.store.list_sources(tenant=caller.tenant, groups=caller.groups if keys is not None else None)
+        listed = rag.store.list_sources(tenant=caller.tenant, groups=caller.groups)
         return {"documents": listed, "chunks": sum(int(row["chunks"]) for row in listed)}
 
     @app.get("/")

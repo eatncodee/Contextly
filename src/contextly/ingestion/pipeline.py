@@ -31,7 +31,7 @@ _SOURCE_LOCKS: dict[tuple[str, str], threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 
 
-def _source_lock(tenant: str, source: str) -> threading.Lock:
+def source_lock(tenant: str, source: str) -> threading.Lock:
     key = (tenant, source)
     with _LOCKS_GUARD:
         return _SOURCE_LOCKS.setdefault(key, threading.Lock())
@@ -58,7 +58,7 @@ def ingest_path(
             for chunk in chunks:
                 _stamp(chunk, tenant, groups, updated)
             embeddings = embedder.embed_documents([chunk.text for chunk in chunks]) if chunks else []
-            with _source_lock(tenant, source):
+            with source_lock(tenant, source):
                 store.delete_source(source, tenant=tenant)
                 if chunks:
                     store.upsert(chunks, embeddings)
