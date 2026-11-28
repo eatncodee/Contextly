@@ -48,6 +48,10 @@ class VectorIndex(Protocol):
     ) -> list[RetrievedChunk]:
         ...
 
+    def revision(self) -> int:
+        """A counter every write increments, visible to other processes. Caches key on it."""
+        ...
+
     def scan(self, filters: MetadataFilter | None = None) -> list[RetrievedChunk]:
         """Every chunk that passes `filters`, evaluated inside the store. Score is 0."""
         ...

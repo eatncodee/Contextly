@@ -63,6 +63,14 @@ class PgVectorStore:
                 ) from exc
             self._conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS contextly_revisions (
+                    name TEXT PRIMARY KEY,
+                    revision BIGINT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS contextly_collections (
                     name TEXT PRIMARY KEY,
                     embedding_provider TEXT NOT NULL,
@@ -235,10 +243,12 @@ class PgVectorStore:
         ]
         with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
             cursor.executemany(statement, rows)
+            self._bump(cursor)
 
     def delete_source(self, source: str, tenant: str | None = None) -> None:
-        with self._lock:
-            self._conn.execute(
+        with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
+            self._bump(cursor)
+            cursor.execute(
                 sql.SQL(
                     "DELETE FROM {} WHERE metadata->>'source' = %s "
                     "AND (%s::text IS NULL OR metadata->>'tenant_id' = %s)"
@@ -246,9 +256,25 @@ class PgVectorStore:
                 (source, tenant, tenant),
             )
 
+    def revision(self) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT revision FROM contextly_revisions WHERE name = %s", (self._table,)
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def _bump(self, cursor) -> None:
+        cursor.execute(
+            "INSERT INTO contextly_revisions (name, revision) VALUES (%s, 1) "
+            "ON CONFLICT (name) DO UPDATE SET revision = contextly_revisions.revision + 1",
+            (self._table,),
+        )
+
     def reset(self) -> Path:
         """Drop this collection's table. Other collections in the database stay."""
         with self._lock:
+            with self._conn.cursor() as cursor:
+                self._bump(cursor)
             self._conn.execute(
                 sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(self._table))
             )

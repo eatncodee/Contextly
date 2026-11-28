@@ -11,6 +11,7 @@ reranker and the query log can see the raw dense and lexical scores.
 from __future__ import annotations
 
 import json
+from collections import OrderedDict
 from dataclasses import replace
 from typing import Protocol
 
@@ -58,11 +59,13 @@ class SparseRetriever:
 
     name = "bm25"
 
+    max_cached = 32
+
     def __init__(self, store: VectorIndex, k1: float = 1.5, b: float = 0.75) -> None:
         self._store = store
         self._k1 = k1
         self._b = b
-        self._cache: dict[str, tuple[list[RetrievedChunk], BM25Index]] = {}
+        self._cache: OrderedDict[str, tuple[int, list[RetrievedChunk], BM25Index]] = OrderedDict()
 
     def retrieve(self, query: str, filters: MetadataFilter, k: int) -> list[RetrievedChunk]:
         pool, index = self._index(filters)
@@ -88,13 +91,25 @@ class SparseRetriever:
         self._cache.clear()
 
     def _index(self, filters: MetadataFilter) -> tuple[list[RetrievedChunk], BM25Index]:
+        """BM25 postings for this filter, rebuilt when any process has written to the store.
+
+        The revision is read before the scan and stored with the result, so a
+        write that lands during the scan leaves an entry that is already stale
+        and is rebuilt on the next query. At most `max_cached` filters are kept.
+        """
         key = json.dumps(filters.as_dict(), sort_keys=True)
+        revision = self._store.revision()
         cached = self._cache.get(key)
-        if cached is None:
-            pool = self._store.scan(filters)
-            cached = (pool, BM25Index.from_texts([chunk.text for chunk in pool], k1=self._k1, b=self._b))
-            self._cache[key] = cached
-        return cached
+        if cached is not None and cached[0] == revision:
+            self._cache.move_to_end(key)
+            return cached[1], cached[2]
+        pool = self._store.scan(filters)
+        index = BM25Index.from_texts([chunk.text for chunk in pool], k1=self._k1, b=self._b)
+        self._cache[key] = (revision, pool, index)
+        self._cache.move_to_end(key)
+        while len(self._cache) > self.max_cached:
+            self._cache.popitem(last=False)
+        return pool, index
 
 
 class HybridRetriever:
