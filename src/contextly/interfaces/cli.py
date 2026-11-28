@@ -88,6 +88,14 @@ def main(argv: list[str] | None = None) -> None:
     agent_eval.add_argument("--followups", type=Path, default=Path("evals/k8s/agent_followups.jsonl"))
     agent_eval.add_argument("--out", type=Path, default=Path("results/agent.json"))
 
+    opt = sub.add_parser("optimize", help="Search pipeline configs on a dev split; verify the winner on held-out test items")
+    opt.add_argument("--base", type=Path, default=Path("profiles/autopilot-base.toml"))
+    opt.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
+    opt.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
+    opt.add_argument("--eta", type=int, default=3)
+    opt.add_argument("--quick", action="store_true", help="A 12-config space for a fast check")
+    opt.add_argument("--out", type=Path, default=Path("results/optimize.json"))
+
     diagnose_cmd = sub.add_parser("diagnose", help="Show which pipeline stage loses each question in a recorded run")
     diagnose_cmd.add_argument("run", type=Path, help="results/runs/<profile>.json")
 
@@ -146,13 +154,16 @@ def main(argv: list[str] | None = None) -> None:
     if args.profile and not args.profile.exists():
         parser.error(f"profile not found: {args.profile}")
     settings = load_settings(args.profile)
-    if args.command in {"bench", "gate", "agent-eval"} and settings.embedding_cache_path is None:
+    if args.command in {"bench", "gate", "agent-eval", "optimize"} and settings.embedding_cache_path is None:
         settings = replace(settings, embedding_cache_path=Path(".contextly/embeddings.db"))
     if args.command == "bench":
         _bench(parser, args, settings)
         return
     if args.command == "gate":
         _gate(parser, args, settings)
+        return
+    if args.command == "optimize":
+        _optimize(args, settings)
         return
     if args.command == "agent-eval":
         _agent_eval(args, settings)
@@ -435,6 +446,41 @@ def _principal(tenant: str, groups: str):
     from contextly.security import Principal
 
     return Principal(tenant=tenant, groups=tuple(g.strip().lower() for g in groups.split(",") if g.strip()))
+
+
+def _optimize(args: argparse.Namespace, settings) -> None:
+    import sys
+    from dataclasses import asdict
+
+    from contextly.evaluation.golden import dataset_fingerprint, load_golden
+    from contextly.optimize import DEFAULT_SPACE, optimize, profile_toml, to_settings
+
+    base = settings.with_profile(args.base)
+    space = DEFAULT_SPACE
+    if args.quick:
+        space = {"retriever": ["dense", "hybrid"], "reranker": ["none", "hybrid", "cross-encoder"],
+                 "candidate_k": [20], "top_k": [3, 5], "chunking": [("section", 800, 120)]}
+    result = optimize(base, args.corpus, load_golden(args.golden), space=space, eta=args.eta,
+                      progress=lambda message: print(message, file=sys.stderr))
+    assert result.winner is not None
+    winner = to_settings(base, result.winner.config)
+    report = {
+        "dataset_fingerprint": dataset_fingerprint(args.golden),
+        "dev_size": result.dev_size,
+        "test_size": result.test_size,
+        "configs": len([t for t in result.trials if t.rung == 0]),
+        "trials": len(result.trials),
+        "winner": {"config": result.winner.config, "dev": result.winner.metrics, "test": result.test_metrics,
+                   "generalization_gap": result.generalization_gap},
+        "pareto": [asdict(trial) for trial in result.pareto],
+        "trials_detail": [asdict(trial) for trial in result.trials],
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=2, default=list) + "\n", encoding="utf-8")
+    note = (f"Autopilot winner: dev quality {result.winner.quality:.3f}, held-out test "
+            f"{result.test_metrics.get('quality', 0):.3f} over {result.test_size} unseen items.")
+    Path("profiles/optimized.toml").write_text(profile_toml(winner, "optimized", note), encoding="utf-8")
+    print(json.dumps({k: v for k, v in report.items() if k != "trials_detail"}, indent=2, default=list))
 
 
 def _components() -> dict[str, list[str]]:

@@ -1,0 +1,7 @@
+name = "autopilot-base"
+description = "Fixed parts of every configuration the optimizer searches: local BGE embeddings, extractive answers."
+
+embedding_provider = "fastembed"
+query_rewrite = "off"
+generator = "extractive"
+abstention = "none"
