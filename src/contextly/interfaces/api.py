@@ -9,13 +9,14 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from contextly.app import ProductionRAG
 from contextly.config import Settings
-from contextly.indexing.filters import MetadataFilter
+from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
 from contextly.resilience import TokenBucket
 from contextly.security import KeyRing, Principal
@@ -63,18 +64,22 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > rag.settings.max_upload_bytes:
             return JSONResponse({"detail": "request body too large"}, status_code=413, headers={"x-request-id": request_id})
-        caller = request.headers.get("x-api-key") or (request.client.host if request.client else "unknown")
-        limited = request.url.path not in {"/health", "/"} and not request.url.path.startswith("/static")
-        if limited and not limiter.allow(caller):
-            return JSONResponse({"detail": "rate limit exceeded"}, status_code=429, headers={"x-request-id": request_id})
         response = await call_next(request)
         response.headers["x-request-id"] = request_id
         return response
 
     def principal(request: Request) -> Principal:
-        if keys is None:
-            return Principal(can_write=True)
-        found = keys.resolve(request.headers.get("x-api-key"))
+        """Authenticate, then rate-limit: per key after auth, per client IP before it.
+
+        Limiting on the raw header let a caller rotate keys to dodge the limit
+        and made key guessing free; failed and anonymous attempts now share
+        the client address's bucket.
+        """
+        address = f"ip:{request.client.host if request.client else 'unknown'}"
+        found = Principal(can_write=True) if keys is None else keys.resolve(request.headers.get("x-api-key"))
+        bucket = address if found is None or keys is None else f"key:{found.key_id}"
+        if not limiter.allow(bucket):
+            raise HTTPException(status_code=429, detail="rate limit exceeded")
         if found is None:
             raise HTTPException(status_code=401, detail="missing or unknown API key")
         return found
@@ -88,7 +93,6 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
     def health() -> dict:
         return {
             "status": "ok",
-            "chunks": rag.store.count(),
             "embedding_provider": rag.embedder.name,
             "vector_store": rag.settings.resolved_vector_store(),
             "chunker": rag.settings.chunker,
@@ -96,7 +100,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
 
     @app.get("/documents")
     def documents(caller: Principal = Depends(principal)) -> dict:
-        listed = rag.store.list_sources(tenant=caller.tenant)
+        listed = rag.store.list_sources(tenant=caller.tenant, groups=caller.groups if keys is not None else None)
         return {"documents": listed, "chunks": sum(int(row["chunks"]) for row in listed)}
 
     @app.get("/")
@@ -113,11 +117,14 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         content = await file.read(rag.settings.max_upload_bytes + 1)
         if len(content) > rag.settings.max_upload_bytes:
             raise HTTPException(status_code=413, detail="file too large")
+        groups = [part.strip().lower() for part in acl.split(",") if part.strip()] or [PUBLIC_ACL]
+        if keys is not None and caller.groups and not set(groups) <= {PUBLIC_ACL, *caller.groups}:
+            raise HTTPException(status_code=403, detail="acl may only name your own groups or *")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 dest = Path(tmp) / name
                 dest.write_bytes(content)
-                report = rag.ingest(dest, tenant=caller.tenant, acl=[part for part in acl.split(",") if part.strip()])
+                report = await run_in_threadpool(rag.ingest, dest, caller.tenant, groups)
         except UnsupportedFileType as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ValueError as exc:
@@ -203,8 +210,65 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
 
     @app.delete("/documents/{source:path}")
     def delete_source(source: str, caller: Principal = Depends(writer)) -> dict:
-        rag.delete_source(source, principal=caller)
-        return {"message": f"Deleted chunks for {source}", "tenant": caller.tenant}
+        deleted = rag.delete_source(source, principal=caller)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"no document named {source} in this tenant")
+        return {"message": f"Deleted chunks for {source}", "tenant": caller.tenant, "chunks": deleted}
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+    app.add_middleware(BodyLimit, max_bytes=rag.settings.max_upload_bytes)
     return app
+
+
+class BodyLimit:
+    """Reject request bodies over `max_bytes` while they stream in.
+
+    A Content-Length check alone misses chunked uploads, which the multipart
+    parser would otherwise spool to disk in full. Once the limit is crossed
+    the app sees a client disconnect, so it stops reading, and whatever it
+    tries to send is replaced by a 413.
+    """
+
+    def __init__(self, app, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        seen = 0
+        too_large = False
+        replied = False
+
+        async def limited_receive():
+            nonlocal seen, too_large
+            if too_large:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > self.max_bytes:
+                    too_large = True
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message):
+            nonlocal replied
+            if not too_large:
+                await send(message)
+                return
+            if not replied:
+                replied = True
+                body = b'{"detail":"request body too large"}'
+                await send({"type": "http.response.start", "status": 413,
+                            "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+                await send({"type": "http.response.body", "body": body})
+
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        except Exception:
+            if not too_large:
+                raise
+            if not replied:
+                await guarded_send({"type": "http.response.start"})

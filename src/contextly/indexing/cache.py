@@ -23,6 +23,8 @@ class CachedEmbedder:
         self.inner = inner
         self.name = inner.name
         self.dim = inner.dim
+        # The provider name alone is not enough: "gemini" covers several models and widths.
+        self.identity = f"{inner.name}|{getattr(inner, 'model_name', '')}|{inner.dim}"
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.execute(
@@ -38,7 +40,7 @@ class CachedEmbedder:
         missing = [index for index, digest in enumerate(digests) if digest not in found]
         if missing:
             fresh = self.inner.embed_documents([texts[index] for index in missing])
-            rows = [(self.name, digests[index], array("f", vector).tobytes()) for index, vector in zip(missing, fresh, strict=True)]
+            rows = [(self.identity, digests[index], array("f", vector).tobytes()) for index, vector in zip(missing, fresh, strict=True)]
             with self._lock, self._conn:
                 self._conn.executemany("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?)", rows)
             for index, vector in zip(missing, fresh, strict=True):
@@ -58,9 +60,11 @@ class CachedEmbedder:
                 batch = ordered[start : start + 500]
                 marks = ",".join("?" * len(batch))
                 for digest, blob in self._conn.execute(
-                    f"SELECT digest, vector FROM vectors WHERE model = ? AND digest IN ({marks})", [self.name, *batch]
+                    f"SELECT digest, vector FROM vectors WHERE model = ? AND digest IN ({marks})", [self.identity, *batch]
                 ):
-                    found[digest] = array("f", blob).tolist()
+                    vector = array("f", blob).tolist()
+                    if len(vector) == self.dim:
+                        found[digest] = vector
         return found
 
 

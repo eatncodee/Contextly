@@ -38,3 +38,18 @@ def test_models_do_not_share_vectors(tmp_path: Path):
     CachedEmbedder(a, tmp_path / "cache.db").embed_documents(["same text"])
     CachedEmbedder(b, tmp_path / "cache.db").embed_documents(["same text"])
     assert a.calls == 1 and b.calls == 1
+
+
+def test_same_provider_name_with_a_different_model_or_width_is_not_reused(tmp_path: Path):
+    class Gemini768(Counting):
+        name = "gemini"
+        model_name = "models/a"
+
+    class GeminiOther(Counting):
+        name = "gemini"
+        model_name = "models/b"
+
+    first, second = Gemini768(), GeminiOther()
+    CachedEmbedder(first, tmp_path / "cache.db").embed_documents(["shared text"])
+    CachedEmbedder(second, tmp_path / "cache.db").embed_documents(["shared text"])
+    assert first.calls == 1 and second.calls == 1

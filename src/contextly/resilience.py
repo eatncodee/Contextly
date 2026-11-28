@@ -16,6 +16,7 @@ from __future__ import annotations
 import random
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -170,13 +171,20 @@ class Budget:
 
 
 class TokenBucket:
-    """`rate` requests per second, bursts up to `capacity`, tracked per key."""
+    """`rate` requests per second, bursts up to `capacity`, tracked per key.
 
-    def __init__(self, rate: float, capacity: int, clock: Callable[[], float] = time.monotonic) -> None:
+    At most `max_keys` buckets are kept; the least recently seen is evicted,
+    so a caller inventing keys cannot grow memory without bound.
+    """
+
+    def __init__(
+        self, rate: float, capacity: int, clock: Callable[[], float] = time.monotonic, max_keys: int = 10_000
+    ) -> None:
         self.rate = rate
         self.capacity = capacity
+        self.max_keys = max_keys
         self._clock = clock
-        self._state: dict[str, tuple[float, float]] = {}
+        self._state: OrderedDict[str, tuple[float, float]] = OrderedDict()
         self._lock = threading.Lock()
 
     def allow(self, key: str) -> bool:
@@ -184,11 +192,12 @@ class TokenBucket:
             now = self._clock()
             tokens, last = self._state.get(key, (float(self.capacity), now))
             tokens = min(float(self.capacity), tokens + (now - last) * self.rate)
-            if tokens < 1.0:
-                self._state[key] = (tokens, now)
-                return False
-            self._state[key] = (tokens - 1.0, now)
-            return True
+            allowed = tokens >= 1.0
+            self._state[key] = (tokens - 1.0 if allowed else tokens, now)
+            self._state.move_to_end(key)
+            while len(self._state) > self.max_keys:
+                self._state.popitem(last=False)
+            return allowed
 
 
 def estimate_tokens(text: str) -> int:

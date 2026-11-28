@@ -27,14 +27,16 @@ class VectorIndex(Protocol):
     def count(self) -> int:
         ...
 
-    def list_sources(self, tenant: str | None = None) -> list[dict[str, str | int]]:
+    def list_sources(
+        self, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> list[dict[str, str | int]]:
         ...
 
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         ...
 
-    def delete_source(self, source: str, tenant: str | None = None) -> None:
-        """Delete a source's chunks, only within `tenant` when one is given."""
+    def delete_source(self, source: str, tenant: str | None = None) -> int:
+        """Delete a source's chunks, only within `tenant` when one is given. Returns the count removed."""
         ...
 
     def reset(self) -> Path:

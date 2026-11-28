@@ -79,9 +79,11 @@ class ProductionRAG:
         finally:
             self.retriever.invalidate()
 
-    def delete_source(self, source: str, principal: Principal | None = None) -> None:
-        self.store.delete_source(source, tenant=principal.tenant if principal else None)
+    def delete_source(self, source: str, principal: Principal | None = None) -> int:
+        """Delete a source's chunks within the principal's tenant. Returns how many were removed."""
+        deleted = self.store.delete_source(source, tenant=principal.tenant if principal else None)
         self.retriever.invalidate()
+        return deleted
 
     def query(
         self,

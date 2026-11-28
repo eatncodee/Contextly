@@ -69,6 +69,7 @@ class GeminiEmbedder:
 
         self.dim = settings.embedding_dim_gemini
         self._model = settings.embedding_model
+        self.model_name = settings.embedding_model
         self._types = types
         self._client = genai.Client(api_key=settings.gemini_api_key)
 

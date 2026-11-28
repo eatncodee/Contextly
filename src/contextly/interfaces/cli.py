@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> None:
     query.add_argument("--file-type")
     query.add_argument("--top-k", type=int)
     query.add_argument("--rewrite", choices=("off", "heuristic", "gemini"))
+    query.add_argument("--tenant", help="Answer as this tenant (default: operator view of every tenant)")
+    query.add_argument("--groups", default="", help="Comma-separated ACL groups for --tenant")
 
     evaluate = sub.add_parser("eval", help="Run questions from a JSON dataset and score them")
     evaluate.add_argument("dataset", type=Path)
@@ -77,6 +79,8 @@ def main(argv: list[str] | None = None) -> None:
     ask = sub.add_parser("ask", help="Ask the research agent; pass --thread to continue a conversation")
     ask.add_argument("message")
     ask.add_argument("--thread", help="Conversation id from a previous answer")
+    ask.add_argument("--tenant", default="public", help="Tenant whose documents the agent may read")
+    ask.add_argument("--groups", default="", help="Comma-separated ACL groups")
 
     agent_eval = sub.add_parser("agent-eval", help="Score the agent on compound, mixed, and follow-up tasks")
     agent_eval.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
@@ -152,7 +156,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "ask":
         from contextly.agent.graph import build_agent
 
-        reply = build_agent(rag).ask(args.message, thread_id=args.thread)
+        reply = build_agent(rag).ask(args.message, thread_id=args.thread, principal=_principal(args.tenant, args.groups))
         print(json.dumps({
             "thread": reply.thread_id,
             "run": reply.run_id,
@@ -194,7 +198,12 @@ def main(argv: list[str] | None = None) -> None:
                 page_min=filters.page_min,
                 page_max=filters.page_max,
             )
-        result = rag.query(args.question, filters=filters, top_k=args.top_k)
+        result = rag.query(
+            args.question,
+            filters=filters,
+            top_k=args.top_k,
+            principal=_principal(args.tenant, args.groups) if args.tenant else None,
+        )
         print(
             json.dumps(
                 {
@@ -393,6 +402,12 @@ def _agent_eval(args: argparse.Namespace, settings) -> None:
     details.parent.mkdir(parents=True, exist_ok=True)
     details.write_text(json.dumps([asdict(result) for result in results], indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
+
+
+def _principal(tenant: str, groups: str):
+    from contextly.security import Principal
+
+    return Principal(tenant=tenant, groups=tuple(g.strip().lower() for g in groups.split(",") if g.strip()))
 
 
 def _components() -> dict[str, list[str]]:

@@ -50,6 +50,8 @@ class PgVectorStore:
                 "Check DATABASE_URL and that Postgres is reachable."
             ) from exc
         register_vector(self._conn)
+        row = self._conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'").fetchone()
+        self._iterative_scan = _version(row[0] if row else "0") >= (0, 8)
         self._conn.autocommit = True
 
     def _open_collection(self) -> None:
@@ -190,9 +192,12 @@ class PgVectorStore:
             ).fetchone()
         return int(row[0] if row else 0)
 
-    def list_sources(self, tenant: str | None = None) -> list[dict[str, str | int]]:
+    def list_sources(
+        self, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> list[dict[str, str | int]]:
         if self.count() == 0:
             return []
+        where_sql, where_params = MetadataFilter(tenant=tenant, groups=groups).to_sql()
         with self._lock:
             rows = self._conn.execute(
                 sql.SQL(
@@ -203,12 +208,15 @@ class PgVectorStore:
                            COUNT(*)::int AS chunks,
                            MAX(metadata->>'ingested_at') AS ingested_at
                     FROM {}
-                    WHERE %s::text IS NULL OR metadata->>'tenant_id' = %s
+                    {}
                     GROUP BY metadata->>'source'
                     ORDER BY metadata->>'source'
                     """
-                ).format(sql.Identifier(self._table)),
-                (tenant, tenant),
+                ).format(
+                    sql.Identifier(self._table),
+                    sql.SQL("WHERE " + where_sql) if where_sql else sql.SQL(""),
+                ),
+                where_params,
             ).fetchall()
         listed: list[dict[str, str | int]] = []
         for source, file_type, chunks, ingested_at in rows:
@@ -245,7 +253,7 @@ class PgVectorStore:
             cursor.executemany(statement, rows)
             self._bump(cursor)
 
-    def delete_source(self, source: str, tenant: str | None = None) -> None:
+    def delete_source(self, source: str, tenant: str | None = None) -> int:
         with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
             self._bump(cursor)
             cursor.execute(
@@ -255,6 +263,7 @@ class PgVectorStore:
                 ).format(sql.Identifier(self._table)),
                 (source, tenant, tenant),
             )
+            return max(cursor.rowcount, 0)
 
     def revision(self) -> int:
         with self._lock:
@@ -313,6 +322,12 @@ class PgVectorStore:
         with self._lock, self._conn.transaction():
             ef_search = int(self.settings.hnsw_search_ef)
             self._conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search}")
+            if where_sql and self._iterative_scan:
+                # Without this, HNSW returns ef_search neighbors and the WHERE
+                # clause filters them afterwards, so a small tenant or ACL slice
+                # can come back short or empty. Iterative scans keep walking the
+                # graph until enough rows pass the filter (pgvector >= 0.8).
+                self._conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
             rows = self._conn.execute(statement, params).fetchall()
         hits: list[RetrievedChunk] = []
         for chunk_id, document, metadata, distance in rows:
@@ -379,3 +394,11 @@ def _metadata(value: object) -> dict:
         else:
             cleaned[str(key)] = str(item)
     return cleaned
+
+
+def _version(text: str) -> tuple[int, ...]:
+    parts = []
+    for piece in str(text).split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)

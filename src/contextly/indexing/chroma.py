@@ -119,11 +119,13 @@ class ChromaStore:
     def count(self) -> int:
         return int(self.collection.count())
 
-    def list_sources(self, tenant: str | None = None) -> list[dict[str, str | int]]:
-        """Group stored chunks by source file. Used by the chat UI library."""
+    def list_sources(
+        self, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> list[dict[str, str | int]]:
+        """Group stored chunks by source file, under the same tenant/ACL predicate as search."""
         if self.count() == 0:
             return []
-        where = {"tenant_id": tenant} if tenant is not None else None
+        where = MetadataFilter(tenant=tenant, groups=groups).to_where()
         result = self.collection.get(where=where, include=["metadatas"])
         grouped: dict[str, dict[str, str | int]] = {}
         for meta in result.get("metadatas") or []:
@@ -159,7 +161,7 @@ class ChromaStore:
         )
         self._bump()
 
-    def delete_source(self, source: str, tenant: str | None = None) -> None:
+    def delete_source(self, source: str, tenant: str | None = None) -> int:
         where: dict = {"source": source}
         if tenant is not None:
             where = {"$and": [{"source": source}, {"tenant_id": tenant}]}
@@ -168,6 +170,7 @@ class ChromaStore:
         if ids:
             self.collection.delete(ids=ids)
             self._bump()
+        return len(ids)
 
     def reset(self) -> Path:
         """Delete the on-disk Chroma directory. The next call reopens an empty HNSW index."""
