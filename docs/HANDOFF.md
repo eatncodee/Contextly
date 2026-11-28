@@ -35,10 +35,70 @@ asking. Never force-push or delete branches without asking.
    section-small, multi-query) remain. Resume with
    `uv run --no-sync contextly bench --resume profiles/ladder/*.toml` from the
    main checkout. Per-profile checkpoints mean nothing recorded is lost.
-2. **Act on the pending fix-verification review.** An independent reviewer
-   was checking the hardening fix commits (`76ea407..9176f80`) when work
-   stopped. Re-run that review if its report is gone, fix confirmed findings,
-   and commit with regression tests.
+2. **Fix the round-3 review findings.** These are confirmed by repros, which
+   live in the session scratchpad and may be gone; re-derive them from the
+   descriptions. Fix in this order, each with a regression test, on
+   `feature/production-hardening`:
+   1. **pgvector cannot connect.** `pgvector.py` `_connect` runs
+      `SELECT extversion` before setting `autocommit = True`, and psycopg
+      refuses because a transaction is open. Fix: pass `autocommit=True` to
+      `psycopg.connect`, or set it before any query. There is no pgvector
+      test or CI job; add one (testcontainers, or a compose service in CI).
+   2. **Concurrent re-ingest of one file keeps both versions.** Ingest now
+      runs in a threadpool, so delete/delete/upsert/upsert interleave and
+      both versions survive, because chunk ids include a content hash. Fix:
+      a per-(tenant, source) lock around delete+upsert in
+      `ProductionRAG.ingest` / `ingest_path`.
+   3. **Fence bypass through a heading.** `format_context` copies
+      `chunk.citation` (including `section_path`) into `cite="..."` and only
+      replaces quotes. A heading containing `</document>` closes the fence.
+      Fix: apply the fence strip to the citation and escape `<`, `>`, and `"`.
+   4. **Bodies are read before auth and the rate limit.** The limiter moved
+      into a FastAPI dependency, so multipart bodies are parsed first: 6
+      bad-key 1.5 MB uploads pulled 9 MB. Fix: keep a cheap per-IP bucket in
+      the `guard` middleware before `call_next`, as well as the per-key
+      limit after auth.
+   5. **ACL gaps.**
+      - A writer with no groups can grant any ACL; the check skips when
+        `caller.groups` is empty. Fix: require the ACL to be a subset of
+        `{*} ∪ groups` always.
+      - DELETE ignores ACLs, and the 404/200 split is an existence oracle.
+        Fix: scope `delete_source` by the caller's groups (delete only
+        chunks the caller can read), and return 404 when nothing visible
+        matched.
+   6. **The relevance rule misses split quotes.** `required_run` demands 8
+      contiguous words for any 9–15-word quote, so a 6/6 or 7/5 split
+      credits neither chunk. 87 of 173 golden quotes are 9–15 words. Fix:
+      `required_run(n) = n if n <= 8 else ceil(0.5 * n)`, and fix the
+      docstring.
+   7. **nDCG cannot reach 1.0 for multi-evidence items.** The ideal assumes
+      every evidence item at rank 1, so a perfect 2-evidence ranking scores
+      0.815; 43 items have more than one quote. Fix: IDCG = sum of
+      1/log2(r+1) for r in 1..min(k, len(evidence)), with DCG still
+      crediting each evidence item once at its first rank.
+   8. **The agent eval labels a full refusal of a mixed task as a
+      hallucination.** A bare refusal fails `declined_by_name`. Fix: when
+      the reply is a whole refusal, count the unanswerable part as declined
+      correctly; the answerable part already scores 0 recall.
+   9. **The empty-`choices` reply is treated as transient.** Three empty
+      responses open the breaker for every tenant. Fix: raise a non-transient
+      error, so the generator degrades without counting it toward the
+      breaker.
+
+   Lower severity:
+   - A `BaseException` during the half-open trial leaves
+     `_trial_in_flight=True` forever; reset it in `finally`.
+   - Follow-up `_topic` loses the subject after a declined turn and leaks the
+     pronoun. Fall back to the last *cited* assistant turn and drop anaphora
+     words from the fallback.
+   - pgvector `reset()` bumps the revision before `DROP` in autocommit
+     (possible stale cache); bump after.
+   - `relaxed_order` rows should be re-sorted by distance in Python.
+   - The `SparseRetriever` LRU is mutated without a lock while ingest threads
+     call `invalidate`; add a lock.
+
+   After fixing, run a fresh independent review of the fix commits before
+   merging #12 (see §7).
 3. **CI gate inputs, which #12 needs before its quality-gate job can pass:**
    - choose `profiles/ci.toml` from the ladder, the best stack CI can run in
      about 30 minutes (BGE + cross-encoder, candidate_k 20 or 40);
@@ -224,7 +284,17 @@ listing ignored ACL, DELETE always returned 200.
 - privacy of tenant questions.
 
 All of the above are fixed with tests (commits `76ea407` … `9176f80`,
-`96bad46`). Round 2 of the hardening fix-verification review is pending.
+`96bad46`).
+
+**Round 3, verifying the hardening fixes:**
+- These hold: the BM25 cross-process cache (Chroma), non-transient error
+  degradation, agent principal isolation, the chunked and keep-alive body
+  limit, embedding-cache identity, sandbox heartbeat, golden repairs, and
+  the calibrate split.
+- New or remaining defects, listed in §2 step 2: pgvector connect, the
+  concurrent re-ingest race, fence bypass through `cite`, bodies read before
+  auth, ACL grant and delete gaps, split-quote relevance, the nDCG ideal,
+  the agent-eval full-refusal label, and empty choices treated as transient.
 
 ## 6. Resume draft (replace placeholders only with measured numbers)
 
