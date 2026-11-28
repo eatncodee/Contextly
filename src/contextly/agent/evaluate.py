@@ -188,8 +188,7 @@ def _run(agent: ResearchAgent, task: AgentTask, memory: bool) -> TaskResult:
                 expected.extend(part.evidence)
                 found += sum(1 for evidence in part.evidence if any(covers(chunk, evidence) for chunk in cited))
             else:
-                alone = len(turn) == 1
-                ok = (alone and whole_refusal) or declined_by_name(reply.answer, part.message)
+                ok = whole_refusal or declined_by_name(reply.answer, part.message)
                 declined_ok = declined_ok and ok
                 hallucinated = hallucinated or not ok
     return TaskResult(

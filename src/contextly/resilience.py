@@ -121,7 +121,7 @@ class CircuitBreaker:
                 self._trial_in_flight = True
         try:
             result = fn()
-        except Exception as exc:
+        except BaseException as exc:
             with self._lock:
                 self._trial_in_flight = False
                 if self._counts(exc):
