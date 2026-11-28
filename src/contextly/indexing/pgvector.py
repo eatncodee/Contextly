@@ -182,7 +182,7 @@ class PgVectorStore:
             ).fetchone()
         return int(row[0] if row else 0)
 
-    def list_sources(self) -> list[dict[str, str | int]]:
+    def list_sources(self, tenant: str | None = None) -> list[dict[str, str | int]]:
         if self.count() == 0:
             return []
         with self._lock:
@@ -195,10 +195,12 @@ class PgVectorStore:
                            COUNT(*)::int AS chunks,
                            MAX(metadata->>'ingested_at') AS ingested_at
                     FROM {}
+                    WHERE %s::text IS NULL OR metadata->>'tenant_id' = %s
                     GROUP BY metadata->>'source'
                     ORDER BY metadata->>'source'
                     """
-                ).format(sql.Identifier(self._table))
+                ).format(sql.Identifier(self._table)),
+                (tenant, tenant),
             ).fetchall()
         listed: list[dict[str, str | int]] = []
         for source, file_type, chunks, ingested_at in rows:
@@ -234,13 +236,14 @@ class PgVectorStore:
         with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
             cursor.executemany(statement, rows)
 
-    def delete_source(self, source: str) -> None:
+    def delete_source(self, source: str, tenant: str | None = None) -> None:
         with self._lock:
             self._conn.execute(
-                sql.SQL("DELETE FROM {} WHERE metadata->>'source' = %s").format(
-                    sql.Identifier(self._table)
-                ),
-                (source,),
+                sql.SQL(
+                    "DELETE FROM {} WHERE metadata->>'source' = %s "
+                    "AND (%s::text IS NULL OR metadata->>'tenant_id' = %s)"
+                ).format(sql.Identifier(self._table)),
+                (source, tenant, tenant),
             )
 
     def reset(self) -> Path:

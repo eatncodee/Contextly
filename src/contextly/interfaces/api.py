@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -15,6 +17,10 @@ from contextly.app import ProductionRAG
 from contextly.config import Settings
 from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
+from contextly.resilience import TokenBucket
+from contextly.security import KeyRing, Principal
+
+logger = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -45,6 +51,38 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
     rag = rag or ProductionRAG(settings)
     app = FastAPI(title="Contextly", version="0.1.0")
     app.state.rag = rag
+    keys = KeyRing.from_file(rag.settings.api_keys_file) if rag.settings.api_keys_file else None
+    if keys is None:
+        logger.warning("API_KEYS_FILE is not set: every request runs as the anonymous public tenant")
+    limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 60, capacity=rag.settings.rate_limit_per_minute)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
+        request.state.request_id = request_id
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > rag.settings.max_upload_bytes:
+            return JSONResponse({"detail": "request body too large"}, status_code=413, headers={"x-request-id": request_id})
+        caller = request.headers.get("x-api-key") or (request.client.host if request.client else "unknown")
+        limited = request.url.path not in {"/health", "/"} and not request.url.path.startswith("/static")
+        if limited and not limiter.allow(caller):
+            return JSONResponse({"detail": "rate limit exceeded"}, status_code=429, headers={"x-request-id": request_id})
+        response = await call_next(request)
+        response.headers["x-request-id"] = request_id
+        return response
+
+    def principal(request: Request) -> Principal:
+        if keys is None:
+            return Principal(can_write=True)
+        found = keys.resolve(request.headers.get("x-api-key"))
+        if found is None:
+            raise HTTPException(status_code=401, detail="missing or unknown API key")
+        return found
+
+    def writer(caller: Principal = Depends(principal)) -> Principal:
+        if not caller.can_write:
+            raise HTTPException(status_code=403, detail="this API key cannot modify the index")
+        return caller
 
     @app.get("/health")
     def health() -> dict:
@@ -57,22 +95,29 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         }
 
     @app.get("/documents")
-    def documents() -> dict:
-        return {"documents": rag.store.list_sources(), "chunks": rag.store.count()}
+    def documents(caller: Principal = Depends(principal)) -> dict:
+        listed = rag.store.list_sources(tenant=caller.tenant)
+        return {"documents": listed, "chunks": sum(int(row["chunks"]) for row in listed)}
 
     @app.get("/")
     def index() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html")
 
     @app.post("/ingest")
-    async def ingest(file: UploadFile = File(...)) -> dict:
+    async def ingest(
+        file: UploadFile = File(...),
+        acl: str = Form("*"),
+        caller: Principal = Depends(writer),
+    ) -> dict:
         name = Path(file.filename or "upload.txt").name
-        content = await file.read()
+        content = await file.read(rag.settings.max_upload_bytes + 1)
+        if len(content) > rag.settings.max_upload_bytes:
+            raise HTTPException(status_code=413, detail="file too large")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 dest = Path(tmp) / name
                 dest.write_bytes(content)
-                report = rag.ingest(dest)
+                report = rag.ingest(dest, tenant=caller.tenant, acl=[part for part in acl.split(",") if part.strip()])
         except UnsupportedFileType as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ValueError as exc:
@@ -83,10 +128,12 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "chunks_written": report.chunks_written,
             "chunker": report.chunker,
             "embedding_provider": report.embedding_provider,
+            "tenant": report.tenant,
+            "failed": report.failed,
         }
 
     @app.post("/query")
-    def query(body: QueryRequest) -> dict:
+    def query(body: QueryRequest, request: Request, caller: Principal = Depends(principal)) -> dict:
         result = rag.query(
             body.question,
             filters=MetadataFilter(
@@ -98,9 +145,14 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
                 page_max=body.page_max,
             ),
             top_k=body.top_k,
+            principal=caller,
+            request_id=request.state.request_id,
         )
         return {
+            "request_id": request.state.request_id,
             "answer": result.answer,
+            "warnings": result.warnings,
+            "timings_ms": result.timings_ms,
             "generator": result.generator,
             "pipeline": result.pipeline,
             "rewrites": result.rewrites,
@@ -120,7 +172,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         }
 
     @app.post("/evaluate")
-    def evaluate(body: EvalRequest) -> dict:
+    def evaluate(body: EvalRequest, caller: Principal = Depends(principal)) -> dict:
         result = rag.query(
             body.question,
             filters=MetadataFilter(
@@ -129,6 +181,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
                 section=body.section,
             ),
             top_k=body.top_k,
+            principal=caller,
         )
         report = rag.evaluate_result(
             result,
@@ -148,10 +201,10 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "notes": report.notes,
         }
 
-    @app.delete("/documents/{source}")
-    def delete_source(source: str) -> dict:
-        rag.store.delete_source(source)
-        return {"message": f"Deleted chunks for {source}", "count": rag.store.count()}
+    @app.delete("/documents/{source:path}")
+    def delete_source(source: str, caller: Principal = Depends(writer)) -> dict:
+        rag.delete_source(source, principal=caller)
+        return {"message": f"Deleted chunks for {source}", "tenant": caller.tenant}
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app

@@ -96,11 +96,12 @@ class ChromaStore:
     def count(self) -> int:
         return int(self.collection.count())
 
-    def list_sources(self) -> list[dict[str, str | int]]:
+    def list_sources(self, tenant: str | None = None) -> list[dict[str, str | int]]:
         """Group stored chunks by source file. Used by the chat UI library."""
         if self.count() == 0:
             return []
-        result = self.collection.get(include=["metadatas"])
+        where = {"tenant_id": tenant} if tenant is not None else None
+        result = self.collection.get(where=where, include=["metadatas"])
         grouped: dict[str, dict[str, str | int]] = {}
         for meta in result.get("metadatas") or []:
             if not meta:
@@ -134,8 +135,11 @@ class ChromaStore:
             embeddings=embeddings,
         )
 
-    def delete_source(self, source: str) -> None:
-        existing = self.collection.get(where={"source": source})
+    def delete_source(self, source: str, tenant: str | None = None) -> None:
+        where: dict = {"source": source}
+        if tenant is not None:
+            where = {"$and": [{"source": source}, {"tenant_id": tenant}]}
+        existing = self.collection.get(where=where)
         ids = existing.get("ids") or []
         if ids:
             self.collection.delete(ids=ids)

@@ -8,22 +8,28 @@ contain the answer.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from contextly.config import Settings
 from contextly.domain import RetrievedChunk
+from contextly.generation.guard import CitationCheck, check_citations
+from contextly.generation.llm import ChatClient, Message, OpenAICompatibleClient, ResilientChat
 from contextly.prompts import Prompt, load_prompt
 from contextly.registry import Registry
+from contextly.resilience import Budget, BudgetExceeded, CircuitOpen, RetriesExhausted
 from contextly.text import query_coverage, sentences
 
 NO_INFORMATION = "No. The indexed documents do not contain information about that."
+_FENCE = re.compile(r"</?document\b[^>]*>", re.IGNORECASE)
 
 @dataclass
 class GeneratedAnswer:
     text: str
     used_ids: list[str]
     prompt: str = ""
+    meta: dict[str, str] = field(default_factory=dict)
 
 
 class Generator(Protocol):
@@ -63,38 +69,63 @@ class ExtractiveGenerator:
 
 
 class GeminiGenerator:
+    """Model-written answers that must pass the citation guard.
+
+    Flow: generate, verify citations, re-ask once listing the problems, and
+    fall back to the extractive generator if the answer still fails. Budget
+    exhaustion, an open circuit, or exhausted retries also degrade to the
+    extractive answer instead of failing the request. `meta` records which
+    path ran, plus token use and cost.
+    """
+
     name = "gemini"
 
-    def __init__(self, settings: Settings, prompt: Prompt | None = None) -> None:
-        if not settings.gemini_api_key:
-            raise ValueError("GEMINI_API_KEY is required for the gemini generator")
-        from openai import OpenAI
-
+    def __init__(
+        self,
+        settings: Settings,
+        prompt: Prompt | None = None,
+        client: ChatClient | None = None,
+    ) -> None:
         self.prompt = prompt or load_prompt(settings.answer_prompt)
-        self._model = settings.chat_model
-        self._client = OpenAI(
-            api_key=settings.gemini_api_key,
-            base_url=settings.gemini_base_url,
-        )
+        self._chat = ResilientChat(client or OpenAICompatibleClient(settings), settings)
+        self._fallback = ExtractiveGenerator()
 
     def generate(self, question: str, chunks: list[RetrievedChunk]) -> GeneratedAnswer:
-        if not chunks:
-            return GeneratedAnswer(NO_INFORMATION, [])
-        context = _format_context(chunks)
-        response = self._client.chat.completions.create(
-            model=self._model,
-            temperature=0.2,
-            messages=[
-                {"role": "system", "content": self.prompt.system},
-                {"role": "user", "content": self.prompt.render_user(context=context, question=question)},
-            ],
-        )
-        text = (response.choices[0].message.content or "").strip() or NO_INFORMATION
         prompt_ref = f"{self.prompt.id}#{self.prompt.fingerprint}"
-        if declines(text):
-            return GeneratedAnswer(NO_INFORMATION, [], prompt_ref)
-        answer = _ensure_citations(text, chunks)
+        if not chunks:
+            return GeneratedAnswer(NO_INFORMATION, [], prompt_ref, {"guard": "no-context"})
+        budget = self._chat.new_budget()
+        messages: list[Message] = [
+            {"role": "system", "content": self.prompt.system},
+            {"role": "user", "content": self.prompt.render_user(context=format_context(chunks, self.prompt.context_format), question=question)},
+        ]
+        try:
+            outcome = "ok"
+            text = self._chat.complete(messages, budget).text or NO_INFORMATION
+            check = None if declines(text) else check_citations(text, chunks)
+            if check is not None and not check.ok and self.prompt.retry:
+                outcome = "retried"
+                messages += [
+                    {"role": "assistant", "content": text},
+                    {"role": "user", "content": self.prompt.retry.format(problems=_problems(check))},
+                ]
+                text = self._chat.complete(messages, budget).text or NO_INFORMATION
+                check = None if declines(text) else check_citations(text, chunks)
+        except (BudgetExceeded, CircuitOpen, RetriesExhausted) as exc:
+            return self._degrade(question, chunks, prompt_ref, f"degraded:{type(exc).__name__}", budget)
+        meta = _usage(budget)
+        if check is None:
+            return GeneratedAnswer(NO_INFORMATION, [], prompt_ref, {**meta, "guard": outcome})
+        if not check.ok:
+            return self._degrade(question, chunks, prompt_ref, "fallback", budget)
+        return GeneratedAnswer(check.text, check.used_ids, prompt_ref, {**meta, "guard": outcome})
+
+    def _degrade(
+        self, question: str, chunks: list[RetrievedChunk], prompt_ref: str, reason: str, budget: Budget
+    ) -> GeneratedAnswer:
+        answer = self._fallback.generate(question, chunks)
         answer.prompt = prompt_ref
+        answer.meta = {**_usage(budget), "guard": reason}
         return answer
 
 
@@ -105,6 +136,37 @@ GENERATORS.register("gemini", lambda settings: GeminiGenerator(settings))
 
 def build_generator(settings: Settings) -> Generator:
     return GENERATORS.build(settings.resolved_generator(), settings)
+
+
+def format_context(chunks: list[RetrievedChunk], style: str = "plain") -> str:
+    """`fenced` wraps each chunk in a <document> tag whose body cannot close the tag early."""
+    if style != "fenced":
+        return "\n\n".join(f"[{chunk.citation}]\n{chunk.text}" for chunk in chunks)
+    blocks = []
+    for chunk in chunks:
+        body = _FENCE.sub("", chunk.text)
+        cite = chunk.citation.replace('"', "'")
+        blocks.append(f'<document cite="[{cite}]">\n{body}\n</document>')
+    return "\n\n".join(blocks)
+
+
+def _problems(check: CitationCheck) -> str:
+    parts = []
+    if check.invalid:
+        parts.append("these citations name documents you were not given: " + ", ".join(check.invalid))
+    if check.uncited:
+        parts.append("these sentences have no citation: " + " | ".join(check.uncited[:5]))
+    if not check.used_ids and not parts:
+        parts.append("the answer cites no document")
+    return "; ".join(parts)
+
+
+def _usage(budget: Budget) -> dict[str, str]:
+    return {
+        "llm_calls": str(len(budget.calls)),
+        "tokens": str(budget.tokens_used),
+        "cost_usd": f"{budget.cost_usd:.6f}",
+    }
 
 
 def declines(answer: str) -> bool:
@@ -135,34 +197,3 @@ def _body(text: str) -> str:
     if text.startswith("[") and "]\n" in text[:300]:
         return text.split("]\n", 1)[1]
     return text
-
-
-def _format_context(chunks: list[RetrievedChunk]) -> str:
-    blocks: list[str] = []
-    for chunk in chunks:
-        blocks.append(f"[{chunk.citation}]\n{chunk.text}")
-    return "\n\n".join(blocks)
-
-
-def _ensure_citations(answer: str, chunks: list[RetrievedChunk]) -> GeneratedAnswer:
-    """Ensure each non-refusal sentence refers to a chunk sent as context."""
-    if not answer.strip() or not chunks:
-        return GeneratedAnswer(answer, [])
-    citations = {chunk.citation: chunk for chunk in chunks}
-    used: list[str] = []
-    output: list[str] = []
-    for sentence in sentences(answer):
-        if not sentence.strip():
-            continue
-        cited = [chunk for label, chunk in citations.items() if label in sentence]
-        if cited:
-            output.append(sentence)
-            for chunk in cited:
-                if chunk.id not in used:
-                    used.append(chunk.id)
-        else:
-            chunk = chunks[0]
-            output.append(_cite(sentence, chunk.citation))
-            if chunk.id not in used:
-                used.append(chunk.id)
-    return GeneratedAnswer(" ".join(output) if output else answer, used)

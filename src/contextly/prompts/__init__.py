@@ -26,6 +26,8 @@ class Prompt:
     system: str
     user: str
     description: str = ""
+    retry: str = ""
+    context_format: str = "plain"
 
     @property
     def id(self) -> str:
@@ -33,7 +35,7 @@ class Prompt:
 
     @property
     def fingerprint(self) -> str:
-        digest = hashlib.sha256(f"{self.system}\x00{self.user}".encode()).hexdigest()
+        digest = hashlib.sha256(f"{self.system}\x00{self.user}\x00{self.retry}".encode()).hexdigest()
         return digest[:12]
 
     def render_user(self, **values: str) -> str:
@@ -57,6 +59,8 @@ def load_prompt(ref: str) -> Prompt:
         system=str(raw["system"]),
         user=str(raw.get("user", "{question}")),
         description=str(raw.get("description", "")),
+        retry=str(raw.get("retry", "")),
+        context_format=str(raw.get("context_format", "plain")),
     )
 
 

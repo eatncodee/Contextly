@@ -98,13 +98,15 @@ def run_benchmark(
     ttl_seconds: float = 3600,
     sandbox_root: Path = DEFAULT_ROOT,
     progress: Callable[[str], None] | None = None,
+    on_run: Callable[[ProfileRun], None] | None = None,
 ) -> list[ProfileRun]:
+    """Score every profile. `on_run` fires as each profile finishes, so callers can checkpoint."""
     groups: dict[tuple[object, ...], list[Settings]] = defaultdict(list)
     for settings in profiles:
         groups[index_key(settings)].append(settings)
     runs: list[ProfileRun] = []
     for members in groups.values():
-        runs.extend(_run_group(members, corpus, items, ttl_seconds, sandbox_root, progress))
+        runs.extend(_run_group(members, corpus, items, ttl_seconds, sandbox_root, progress, on_run))
     return runs
 
 
@@ -115,6 +117,7 @@ def _run_group(
     ttl_seconds: float,
     sandbox_root: Path,
     progress: Callable[[str], None] | None,
+    on_run: Callable[[ProfileRun], None] | None = None,
 ) -> list[ProfileRun]:
     holder: dict[str, ProductionRAG] = {}
     runs: list[ProfileRun] = []
@@ -138,6 +141,8 @@ def _run_group(
             )
             run.summary, run.failures = summarize(run.items)
             runs.append(run)
+            if on_run:
+                on_run(run)
             if progress:
                 progress(f"{run.profile}: quality {run.summary.get('quality', 0):.3f}")
     return runs

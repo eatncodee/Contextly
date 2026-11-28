@@ -133,7 +133,12 @@ EMBEDDERS.register("gemini", lambda settings: GeminiEmbedder(settings))
 
 
 def build_embedder(settings: Settings) -> Embedder:
-    return EMBEDDERS.build(settings.resolved_embedding_provider(), settings)
+    embedder = EMBEDDERS.build(settings.resolved_embedding_provider(), settings)
+    if settings.embedding_cache_path is None:
+        return embedder
+    from contextly.indexing.cache import CachedEmbedder
+
+    return CachedEmbedder(embedder, settings.embedding_cache_path)
 
 
 def _normalize(vector: list[float]) -> list[float]:
