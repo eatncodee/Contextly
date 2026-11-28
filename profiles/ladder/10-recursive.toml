@@ -1,0 +1,13 @@
+name = "10-recursive"
+description = "Recursive splitter under the best retrieval stack."
+
+embedding_provider = "fastembed"
+chunker = "recursive"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "hybrid"
+reranker = "cross-encoder"
+query_rewrite = "off"
+candidate_k = 40
+top_k = 5
+generator = "extractive"

@@ -1,0 +1,13 @@
+name = "01-fixed"
+description = "Baseline: hashed bag-of-words embeddings, 800-char fixed windows, dense only, no rerank."
+
+embedding_provider = "local-hash"
+chunker = "fixed"
+chunk_size = 800
+chunk_overlap = 0
+retriever = "dense"
+reranker = "none"
+query_rewrite = "off"
+candidate_k = 20
+top_k = 5
+generator = "extractive"

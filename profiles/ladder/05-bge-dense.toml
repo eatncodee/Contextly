@@ -1,0 +1,13 @@
+name = "05-bge-dense"
+description = "Real semantic embeddings: BGE-small via fastembed."
+
+embedding_provider = "fastembed"
+chunker = "section"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "dense"
+reranker = "none"
+query_rewrite = "off"
+candidate_k = 20
+top_k = 5
+generator = "extractive"

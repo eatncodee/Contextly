@@ -1,0 +1,13 @@
+name = "02-overlap"
+description = "+ 120-char overlap between fixed windows."
+
+embedding_provider = "local-hash"
+chunker = "fixed-overlap"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "dense"
+reranker = "none"
+query_rewrite = "off"
+candidate_k = 20
+top_k = 5
+generator = "extractive"
