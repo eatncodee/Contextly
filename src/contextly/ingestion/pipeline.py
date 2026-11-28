@@ -8,6 +8,7 @@ in `IngestReport.failed` and the rest of the batch continues.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +23,18 @@ from contextly.ingestion.strategies import ChunkingStrategy, SectionAwareChunker
 logger = logging.getLogger(__name__)
 
 DEFAULT_TENANT = "public"
+
+# Chunk ids include a content hash, so two concurrent ingests of the same
+# source would each keep their own version. Serializing delete+upsert per
+# (tenant, source) makes the last writer win instead.
+_SOURCE_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _source_lock(tenant: str, source: str) -> threading.Lock:
+    key = (tenant, source)
+    with _LOCKS_GUARD:
+        return _SOURCE_LOCKS.setdefault(key, threading.Lock())
 
 
 def ingest_path(
@@ -45,9 +58,10 @@ def ingest_path(
             for chunk in chunks:
                 _stamp(chunk, tenant, groups, updated)
             embeddings = embedder.embed_documents([chunk.text for chunk in chunks]) if chunks else []
-            store.delete_source(source, tenant=tenant)
-            if chunks:
-                store.upsert(chunks, embeddings)
+            with _source_lock(tenant, source):
+                store.delete_source(source, tenant=tenant)
+                if chunks:
+                    store.upsert(chunks, embeddings)
         except Exception as exc:
             logger.exception("ingest failed for %s", source)
             report.failed.append({"source": source, "error": f"{type(exc).__name__}: {exc}"})
