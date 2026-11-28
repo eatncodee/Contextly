@@ -48,14 +48,14 @@ implementation per port, plus its parameters.
 | --- | --- | --- |
 | 0 | Foundation: lint/type/test gates, CI, docs | done |
 | 1 | Stage ports, registries, TOML profiles, versioned prompts | done |
-| 2 | Kubernetes docs corpus and golden set: answerable and unanswerable questions with gold chunks | planned |
-| 3 | Eval harness: recall@k, precision@k, MRR, nDCG, citation validity, refusal accuracy, faithfulness, correctness. Ledger and baseline | planned |
-| 4 | Strategy ladder: chunkers × retrievers × rerankers × query transforms, every row recorded | planned |
-| 5 | Answer integrity: citation verification, re-ask then extractive fallback, refusal threshold, injection fencing | planned |
-| 6 | Failure handling: timeouts, retries, circuit breaker, fallback chain, budgets, rate limits, TTL eval sandboxes | planned |
-| 7 | Observability: structured query log, chunk usage tracking, Langfuse adapter | planned |
-| 8 | Tenant isolation, RBAC filters, stale document detection | planned |
-| 9 | CI quality gate: eval on every PR, fail on regression, metrics comment | planned |
-| 10 | Agent with memory: LangGraph, RAG as a tool, checkpointed state, agent eval | planned |
-| 11 | Docker and compose with pgvector | planned |
+| 2 | Kubernetes docs corpus and golden set: answerable and unanswerable questions with gold chunks | done |
+| 3 | Eval harness: recall@k, precision@k, MRR, nDCG, citation validity, refusal accuracy, faithfulness, correctness. Ledger and baseline | done |
+| 4 | Strategy ladder: chunkers × retrievers × rerankers × query transforms, every row recorded | done |
+| 5 | Answer integrity: citation verification, re-ask then extractive fallback, refusal threshold, injection fencing | done |
+| 6 | Failure handling: timeouts, retries, circuit breaker, fallback chain, budgets, rate limits, TTL eval sandboxes | done |
+| 7 | Observability: structured query log, chunk usage tracking, Langfuse adapter | done |
+| 8 | Tenant isolation, RBAC filters, stale document detection | done |
+| 9 | CI quality gate: eval on every PR, fail on regression, metrics comment | done |
+| 10 | Agent with memory: LangGraph, RAG as a tool, checkpointed state, agent eval | done |
+| 11 | Docker and compose with pgvector | done |
 | 12 | Case study and results write-up | planned |

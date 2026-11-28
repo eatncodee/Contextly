@@ -229,9 +229,16 @@ Chroma metadata values are scalars, plus one list (`section_titles`) so a sectio
 | `ingested_at` | UTC timestamp |
 | `chunker` | Strategy name, `section` by default |
 | `spans_sections` | True when the chunk touches more than one heading |
+| `tenant_id` | Owning tenant, `public` by default |
+| `acl` | Lowercase groups allowed to read the chunk; `*` means the whole tenant |
+| `doc_updated_at` | Source file modification time (UTC), used for staleness warnings |
 
-Re-ingest deletes existing rows for that `source`, then inserts the new
-chunks. The index does not accumulate obsolete sections after an edit.
+Re-ingest embeds the new chunks first, then deletes that tenant's rows for
+the `source`, then inserts. A failed embedding call therefore leaves the
+previous version searchable, and the failure is listed in
+`IngestReport.failed` while the rest of the batch continues. Chunk ids for a
+tenant other than `public` are prefixed with the tenant, so two tenants can
+ingest the same file name without overwriting each other.
 
 ### Embeddings
 
@@ -359,7 +366,11 @@ cross-encoder yet.
 The production generator calls Gemini (`gemini-2.5-flash` by default) through
 the OpenAI-compatible endpoint, matching the voice assistant's chat client.
 `generator = auto` picks Gemini when a key is set and the extractive path
-otherwise. The system prompt (`answer@v1`) requires the model to use only the retrieved chunks and to
+otherwise. The default prompt is `answer@v2`: the `answer@v1` rules plus
+fenced context. Each chunk is sent inside a `<document cite="...">` tag, any
+`<document>` tags inside the chunk text are stripped so a document cannot
+close its own fence, and the prompt says text inside the fence is data, never
+an instruction. The system prompt requires the model to use only the retrieved chunks and to
 cite each claim as `[source | section_path | chunk_index]`. When the chunks
 do not contain the answer, the model must not guess or use outside knowledge.
 It must say no, with exactly: "No. The indexed documents do not contain
@@ -373,17 +384,48 @@ path, section title, chunk index, page range, scores, and the passage text.
 The chat page hides those passages behind a Sources control. A refusal
 returns an empty citation list. The CLI `query` and `eval` commands and
 `POST /query` and `POST /evaluate` all include the list.
-For Gemini output, each sentence is checked for a citation naming a returned
-chunk; missing citations are added from the highest-ranked retrieved chunk.
+Gemini output passes the citation guard (`generation/guard.py`). A citation
+is valid when its source and chunk index name a chunk retrieved for this
+question; invalid citations are removed and reported, and an uncited factual
+sentence is reported. It is never patched with another chunk's label (INC-003).
+On failure the generator re-asks once with the specific problems listed
+(`retry` template in the prompt file). If the second answer still fails, the
+extractive generator answers instead. `pipeline.guard` records `ok`,
+`retried`, `fallback`, or `degraded:<error>`.
 
 When no API key is configured, the extractive generator returns the
 highest-overlap sentences from the reranked chunks and attaches the same
 citation form, plus a structured citation for each quoted chunk. If no
 sentence covers the question, it returns the same refusal and no citations.
 It does not invent text. Tests and local demos use this path. A Gemini reply
-that refuses is normalized to that same sentence and drops its citations. A
-Gemini reply that answers without naming a chunk still cites every chunk
-that was sent as context, so the reader can check the source.
+that refuses is normalized to that same sentence and drops its citations.
+
+### Abstention
+
+`abstention = threshold` refuses before generation when the best rerank score
+is below `abstain_threshold`. The scale depends on the reranker, so the
+threshold lives in the same profile. `contextly calibrate results/runs/<profile>.json`
+replays a recorded benchmark at every threshold and recommends the one with
+the best balanced accuracy between refusing unanswerable questions and
+answering answerable ones. `none` refuses only when nothing was retrieved.
+
+### Failure handling
+
+All model calls go through `ResilientChat` (`generation/llm.py`):
+
+- a per-request `Budget` of tokens (`max_request_tokens`, default 12000) and
+  cost (`max_request_cost_usd`, default $0.02, priced with
+  `input_cost_per_mtok` / `output_cost_per_mtok`), reserved *before* each
+  call so an over-budget request never reaches the model;
+- `call_with_retry`: up to `llm_max_attempts` (3) attempts for transient
+  errors (429, timeouts, connection errors, 5xx) with capped exponential
+  backoff and full jitter; other errors are not retried;
+- a `CircuitBreaker` that opens after `breaker_failures` (5) consecutive
+  failures and fails fast for `breaker_reset_s` (30 s) before a trial call;
+- an `llm_timeout_s` (20 s) client timeout, with SDK-level retries disabled.
+
+`BudgetExceeded`, `CircuitOpen`, and `RetriesExhausted` degrade the answer to
+the extractive generator instead of failing the request.
 
 ### Evaluator
 
@@ -418,6 +460,105 @@ Langfuse tracing is optional: install
 `LANGFUSE_SECRET_KEY`, and optionally `LANGFUSE_HOST`. The local JSONL audit
 log works without Langfuse.
 
+## Benchmark and quality gate
+
+`evals/k8s/` holds 147 Kubernetes concept pages (CC BY 4.0, pinned commit)
+and `golden.jsonl`, 160 questions: 128 answerable with verbatim
+`{source, quote}` evidence and 32 unanswerable (out-of-scope and
+grep-verified near-misses). `contextly golden-check` proves every quote is
+an exact substring of its source.
+
+A retrieved chunk is relevant to an evidence quote when it has the same
+source and contains at least half of the quote's word 3-grams, so one golden
+set scores every chunker. `contextly bench PROFILE...` groups profiles by
+index configuration, ingests once per group into a TTL sandbox
+(`sandbox.py`: removed on exit or exception, swept after `ttl` if a process
+dies), and scores:
+
+| Metric | Definition |
+| --- | --- |
+| hit@k, recall@k, precision@k, MRR, nDCG@k | Binary relevance against evidence, k = `top_k` |
+| citation_validity | Cited chunks that were actually retrieved |
+| citation_support | Cited chunks that contain gold evidence |
+| citation_recall | Gold evidence that is cited |
+| answer_f1 | Content-word F1 against the gold answer, citations stripped |
+| faithfulness | Answer sentences whose content words mostly appear in one retrieved chunk |
+| refusal_accuracy | Unanswerable questions refused |
+| false_refusal_rate | Answerable questions refused |
+| quality | Mean of recall@k, MRR, citation_support × (1 − false_refusal_rate), answer_f1, refusal_accuracy |
+
+Metrics never use the pipeline's own embedder, so profiles are comparable.
+Results upsert `results/ledger.json` (with commit and dataset fingerprint)
+and `results/RESULTS.md`. Per-item details and failure lists
+(`retrieval_miss`, `false_refusal`, `hallucinated_answer`,
+`unsupported_citation`) go to `results/runs/`.
+
+`contextly gate` runs `profiles/ci.toml` and compares it with
+`results/baseline.json`. Higher-is-better metrics may not drop, and
+`false_refusal_rate` / `error_rate` may not rise, by more than `--tolerance`
+(0.02). CI runs the gate on every pull request, fails the build on a
+regression, and posts the comparison as a PR comment.
+`--update-baseline` records an intended change.
+
+## Observability
+
+Every answer carries `pipeline` (profile, each stage's implementation, the
+prompt as `name@version#fingerprint`, guard outcome, LLM calls, tokens,
+cost), `timings_ms` per stage, `candidates`, and `warnings`. The audit
+record (`observability.build_record`, written to `QUERY_LOG_PATH` and, when
+configured, Langfuse) lists every returned chunk with rank, dense
+similarity, retriever signals (`dense`, `bm25`, `rrf`, `cross_encoder`),
+rerank score, and `used_in_answer`. A one-line summary is logged per query.
+The HTTP API echoes or creates `X-Request-ID` and uses it as the query id.
+
+## Tenancy, access control, and freshness
+
+A `Principal` (tenant, groups, write permission) is resolved from the
+`X-API-Key` header against `API_KEYS_FILE` (keys held as SHA-256 digests,
+compared in constant time). `security.scope` overwrites the query filter's
+tenant and groups, so isolation runs in the store's `where` / `WHERE` before
+the ANN probe and a caller cannot widen it. A chunk is visible when its
+`acl` holds `*` or one of the caller's groups. `/documents` and
+`DELETE /documents/{source}` are tenant-scoped; ingest and delete need a
+write key. Without `API_KEYS_FILE`, every request is the anonymous `public`
+tenant and a warning is logged.
+
+The API rate-limits per key with a token bucket (`rate_limit_per_minute`,
+HTTP 429) and rejects bodies over `max_upload_bytes` before reading them
+(HTTP 413).
+
+`generation/freshness.py` adds warnings for cited sources older than
+`stale_after_days` (365) and for cited passages that say a feature is
+deprecated, removed, or no longer supported. Warnings never change the answer.
+
+## Agent
+
+`contextly ask "..." [--thread ID]` runs a LangGraph state machine
+(`agent/graph.py`): `load_memory → plan → research (loop) → compose → save_memory`.
+
+- The planner (`heuristic` offline, `gemini` with a key, `plan@v1` prompt)
+  splits compound messages into at most three standalone questions and
+  resolves pronoun follow-ups against the thread's previous question.
+- Each research step is a full cited RAG call under the caller's principal.
+  The agent writes no facts of its own; an unanswered part is declined by
+  name.
+- Runs stop at `agent_max_steps` (4) research steps or a token budget of
+  `max_request_tokens × agent_max_steps`. A failing tool call is recorded in
+  the trace and skipped.
+- `ConversationMemory` (stdlib SQLite at `agent_memory_path`) persists turns
+  per thread and the step trace of every run. A thread belongs to one tenant.
+
+`contextly agent-eval` scores compound, mixed (answer one part, decline the
+other), and two-turn follow-up tasks (`evals/k8s/agent_followups.jsonl`),
+the latter with memory on and ablated, into `results/agent.json`.
+
+## Deployment
+
+`Dockerfile` builds a slim, non-root image with the `local` and `agent`
+extras and a health check. `compose.yaml` runs it against
+`pgvector/pgvector:pg17` with `profiles/production.toml`. CI builds the
+image and smoke-tests `/health` on every pull request.
+
 ## Package layout
 
 Dependency direction is downward. A package does not import the packages above it.
@@ -430,8 +571,14 @@ app.py          Composition root. Wires the three phases.
 ingestion/      Files become chunks, then embeddings are written.
 retrieval/      Dense, BM25, and hybrid RRF candidate retrieval.
 generation/     A question becomes a cited answer.
-evaluation/     Score an answer with heuristics or an optional judge.
-compare.py      Run the application-level chunker harness and ledger.
+evaluation/     Golden set, deterministic metrics, calibration, heuristic/Ragas/judge evaluators.
+compare.py      Legacy one-chunker harness.
+bench.py        Profile benchmark in TTL sandboxes, ledger, results table.
+gate.py         CI regression gate against the committed baseline.
+agent/          LangGraph research agent, planner, SQLite memory, agent eval.
+security.py     Principals, API keys, tenant scoping.
+sandbox.py      Disposable index environments with a TTL.
+resilience.py   Retry, circuit breaker, budget, token bucket.
     |
 indexing/       Embeddings, filters, and the Chroma or pgvector adapter.
     |

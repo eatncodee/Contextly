@@ -1,99 +1,114 @@
 # Contextly
 
-Two-phase retrieval for documents:
+A production RAG system that answers from a document corpus with a citation
+for every claim, and says **no** when the documents do not contain the
+answer. Every stage is a swappable implementation behind a port, every
+upgrade is measured on a verified golden set, and a pull request that lowers
+the numbers fails CI.
 
-1. **Ingestion** loads PDF, DOCX, TXT, and Markdown, splits them with the
-   active chunker (`fixed` unless `CHUNKER` says otherwise), stores a full
-   metadata record on every chunk, and writes an HNSW approximate
-   nearest-neighbor index.
-2. **Generation** filters that index by metadata, runs semantic search,
-   reranks the candidates, and answers from the retrieved chunks. An evaluator
-   scores faithfulness, relevance, context precision, context recall, and
-   retrieval hit rate.
+- **Cite or decline.** Citations are verified against the chunks that were
+  actually retrieved; an answer that fails is retried once and then replaced
+  by a quote-only answer. Unanswerable questions get one fixed refusal sentence.
+- **Measured, not claimed.** 147 Kubernetes docs pages, 160 golden questions
+  (32 deliberately unanswerable), evidence checked verbatim in CI.
+- **Production concerns built in.** Tenant isolation in the vector store
+  filter, API keys, rate limits, per-request token and cost budgets, retries
+  with jitter, a circuit breaker, TTL sandboxes for eval runs, structured
+  query audit logs, and a regression gate in CI.
+- **Agent with memory.** A LangGraph research agent that splits compound
+  questions, resolves follow-ups from durable SQLite memory, and declines the
+  parts the documents do not cover.
 
-The document path started from the voice assistant
-(`Real-Time-Full-Duplex-Voice-RAG-Assistant`): Chroma, Gemini embeddings, and
-file loading. Section-aware chunking, metadata filters, the ANN configuration,
-the reranker, and the evaluator are new. Design notes and the running log live
-in `docs/BLUEPRINT.md`. Later decisions go in `docs/DESIGN_LOG.md`.
-The roadmap lives in `docs/VISION.md`; agent rules live in `AGENTS.md`.
+## Results
 
-The code is split by job: `domain` holds records, `ingestion` turns files
-into chunks, `indexing` stores vectors, `generation` writes the answer,
-`evaluation` scores it, and `app.py` is the object the CLI and HTTP API call.
+Measured on `evals/k8s` (160 questions, top-5, offline extractive generator
+so numbers are reproducible without an API key). Each row changes one thing
+from the row above. Full table: [`results/RESULTS.md`](results/RESULTS.md).
 
-## Setup
+<!-- RESULTS:START -->
+<!-- RESULTS:END -->
 
-```bash
-uv sync --group dev
-cp .env.example .env
+## Architecture
+
+```
+                 ┌──────────── ingestion ────────────┐
+files ─► loader ─► chunker ─► embedder ─► vector index (Chroma | pgvector, HNSW)
+                    (7 strategies)  (hash | BGE | Gemini)   tenant_id · acl · section metadata
+                                                                    │
+question ─► planner (agent) ─► query rewrite ─► retriever ──────────┘
+                                               (dense | BM25 | hybrid RRF; filters run in the store)
+                                                     │
+                                               reranker (none | hybrid | cross-encoder)
+                                                     │
+                                          abstention gate (score threshold)
+                                                     │
+                                generator (extractive | Gemini + versioned prompt)
+                                                     │
+                                citation guard ─► retry ─► extractive fallback
+                                                     │
+                          answer + citations + warnings + pipeline record + audit log
 ```
 
-`EMBEDDING_PROVIDER=auto` uses Gemini when `GEMINI_API_KEY` is set (the voice
-assistant's `key` variable still works) and a local hashing embedder
-otherwise. The local embedder is what the tests use. It is deterministic and
-weaker than Gemini. The collection records which embedder built it.
+Every box is a `Protocol` with a registry (`contextly components` lists them).
+A **profile** (`profiles/*.toml`) picks one implementation per stage:
 
-## Use
-
-```bash
-uv run contextly ingest examples/corpus
-uv run contextly query "How long do customers have to request a refund?"
-uv run contextly query "remote days" --section "Remote Work"
-uv run contextly query "refund and remote days" --rewrite heuristic
-uv run contextly eval examples/eval_set.json
-CHUNKER=fixed uv run contextly compare examples/chunker_bench examples/chunker_bench/eval.json
-uv run contextly stats
-uv run contextly serve
+```toml
+name = "09-cross-encoder-k40"
+embedding_provider = "fastembed"
+chunker = "section"
+retriever = "hybrid"
+reranker = "cross-encoder"
+candidate_k = 40
 ```
 
-Open `http://127.0.0.1:8000` for the chat page. **Add docs** on the empty
-chat, or the upload button beside the message box, sends PDF, DOCX, TXT, or
-Markdown to `POST /ingest`. Questions go to `POST /query`. Past chats stay in
-the browser. The sidebar library lists what is in the index.
-
-`CHUNKER` in `.env` selects the one active chunker. It starts as `fixed`.
-`compare` scores that
-chunker and updates `chunker_results.json` beside the dataset. Change
-`CHUNKER` and run the same command to score the next one.
-
-`POST /ingest` accepts a file. `POST /query` accepts `question` plus optional
-`source`, `file_type`, `section`, `section_level_max`, `page_min`, and
-`page_max`. `GET /documents` lists indexed sources. `POST /evaluate` runs the
-same query and returns the rubric.
-
-Query logging is off by default. Set `QUERY_LOG_PATH` to append each query,
-returned chunks, and generated answer to a JSONL file.
-Install the optional Ragas evaluator and compare chunking strategies with
-Ragas metrics using:
+## Quick start
 
 ```bash
-uv sync --extra ragas
-uv run contextly compare examples/corpus examples/eval_set.json --evaluator ragas
+uv sync --extra local --extra agent
+uv run contextly golden-check                                  # verify the eval set
+uv run contextly --profile profiles/production.toml ingest evals/k8s/corpus
+uv run contextly --profile profiles/production.toml query "What does a DaemonSet guarantee?"
+uv run contextly ask "What is a PodDisruptionBudget? How does it differ from a StatefulSet's maxUnavailable?"
+uv run contextly bench profiles/ladder/*.toml                  # reproduce the results table
+uv run contextly serve                                         # HTTP API + chat page on :8000
 ```
 
-Ragas requires `ground_truth` for every evaluation sample to calculate context
-precision and recall. Its LLM configuration follows the Ragas provider
-configuration; the default heuristic evaluator remains offline. To export
-query observations to Langfuse, install `uv sync --extra observability` and set
-`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (plus `LANGFUSE_HOST` for a
-self-hosted instance).
+Set `GEMINI_API_KEY` for model-written answers; everything else runs offline.
+`docker compose up` runs the API against Postgres + pgvector.
 
-## Index
+## Engineering notes
 
-HNSW, cosine space, `M=16`, construction ef `200`, search ef `100`. Set
-`DATABASE_URL` (see `.env.example`) and the next ingest writes pgvector.
-Until that URL is set, the index is local Chroma, so ingest and eval still
-run. Filters are pushed into the query. The reranker mixes semantic
-similarity, BM25, and section-title overlap, then drops near-duplicate
-overlap chunks.
+- **Evidence-based relevance.** Gold labels are verbatim quotes, not chunk ids,
+  so the same 160 questions score every chunker; a chunk is relevant when it
+  holds half the quote's word 3-grams from the same source.
+- **The citation fabrication bug** ([INC-003](docs/incidents/INC-003-fabricated-citations.md)).
+  The original generator stamped the top chunk's label on uncited model
+  sentences, giving hallucinations real-looking sources. Now: verify,
+  re-ask once, fall back to quoting.
+- **Abstention is calibrated, not guessed.** `contextly calibrate` replays a
+  recorded run at every score threshold and picks the best balance between
+  refusing unanswerable and answering answerable questions.
+- **Failures degrade, they do not crash.** Over-budget requests never reach
+  the model; transient errors retry with jitter; a tripped breaker fails fast;
+  every path ends in a cited extractive answer or the refusal.
+- **Isolation lives in the index.** Tenant and ACL predicates run in the
+  Chroma `where` / Postgres `WHERE` before the ANN probe, and the server
+  overwrites any tenant a caller sends.
+
+Design record: [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) · Roadmap:
+[`docs/VISION.md`](docs/VISION.md) · Incidents: [`docs/incidents/`](docs/incidents/)
 
 ## Checks
 
 ```bash
-uv run ruff check src tests
+uv run ruff check src tests scripts
 uv run mypy
 uv run pytest
+uv run contextly gate
 ```
 
-CI runs all three on every pull request.
+CI runs lint, types, tests, golden-set integrity, the quality gate, and a
+Docker build with a health-check smoke test on every pull request.
+
+Corpus: Kubernetes documentation, © The Kubernetes Authors, CC BY 4.0
+(see [`evals/k8s/SOURCE.md`](evals/k8s/SOURCE.md)).
