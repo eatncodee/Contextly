@@ -74,6 +74,16 @@ def main(argv: list[str] | None = None) -> None:
     gate.add_argument("--report", type=Path, help="Write the Markdown comparison here")
     gate.add_argument("--update-baseline", action="store_true")
 
+    ask = sub.add_parser("ask", help="Ask the research agent; pass --thread to continue a conversation")
+    ask.add_argument("message")
+    ask.add_argument("--thread", help="Conversation id from a previous answer")
+
+    agent_eval = sub.add_parser("agent-eval", help="Score the agent on compound, mixed, and follow-up tasks")
+    agent_eval.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
+    agent_eval.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
+    agent_eval.add_argument("--followups", type=Path, default=Path("evals/k8s/agent_followups.jsonl"))
+    agent_eval.add_argument("--out", type=Path, default=Path("results/agent.json"))
+
     calibrate = sub.add_parser("calibrate", help="Sweep abstention thresholds over a recorded bench run")
     calibrate.add_argument("run", type=Path, help="results/runs/<profile>.json")
 
@@ -108,13 +118,16 @@ def main(argv: list[str] | None = None) -> None:
     if args.profile and not args.profile.exists():
         parser.error(f"profile not found: {args.profile}")
     settings = load_settings(args.profile)
-    if args.command in {"bench", "gate"} and settings.embedding_cache_path is None:
+    if args.command in {"bench", "gate", "agent-eval"} and settings.embedding_cache_path is None:
         settings = replace(settings, embedding_cache_path=Path(".contextly/embeddings.db"))
     if args.command == "bench":
         _bench(parser, args, settings)
         return
     if args.command == "gate":
         _gate(parser, args, settings)
+        return
+    if args.command == "agent-eval":
+        _agent_eval(args, settings)
         return
     if args.command == "ingest" and args.chunker:
         settings = replace(settings, chunker=args.chunker.strip().lower())
@@ -135,6 +148,21 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     rag = ProductionRAG(settings)
+
+    if args.command == "ask":
+        from contextly.agent.graph import build_agent
+
+        reply = build_agent(rag).ask(args.message, thread_id=args.thread)
+        print(json.dumps({
+            "thread": reply.thread_id,
+            "run": reply.run_id,
+            "answer": reply.answer,
+            "questions": reply.questions,
+            "citations": [citation.as_dict() for citation in reply.citations],
+            "trace": reply.trace,
+            "stopped": reply.stopped,
+        }, indent=2))
+        return
 
     if args.command == "ingest":
         if not args.path.exists():
@@ -346,6 +374,25 @@ def _gate(parser: argparse.ArgumentParser, args: argparse.Namespace, settings) -
         args.report.write_text(report, encoding="utf-8")
     if any(check.regressed for check in checks):
         raise SystemExit(1)
+
+
+def _agent_eval(args: argparse.Namespace, settings) -> None:
+    from dataclasses import asdict
+
+    from contextly.agent.evaluate import compound_tasks, load_followups, run_agent_eval, summarize
+    from contextly.evaluation.golden import load_golden
+
+    tasks = compound_tasks(load_golden(args.golden))
+    if args.followups.exists():
+        tasks += load_followups(args.followups)
+    results = run_agent_eval(settings, args.corpus, tasks)
+    summary = summarize(results)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps({"profile": settings.profile or "env", "summary": summary}, indent=2) + "\n", encoding="utf-8")
+    details = args.out.parent / "runs" / "agent.json"
+    details.parent.mkdir(parents=True, exist_ok=True)
+    details.write_text(json.dumps([asdict(result) for result in results], indent=2), encoding="utf-8")
+    print(json.dumps(summary, indent=2))
 
 
 def _components() -> dict[str, list[str]]:
