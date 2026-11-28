@@ -41,7 +41,6 @@ class PgVectorStore:
 
     def _connect(self) -> None:
         import psycopg
-        from pgvector.psycopg import register_vector
 
         try:
             self._conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
@@ -50,10 +49,11 @@ class PgVectorStore:
                 "Could not open the pgvector database. "
                 "Check DATABASE_URL and that Postgres is reachable."
             ) from exc
-        register_vector(self._conn)
 
     def _open_collection(self) -> None:
         with self._lock:
+            from pgvector.psycopg import register_vector
+
             try:
                 self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             except Exception as exc:
@@ -61,6 +61,7 @@ class PgVectorStore:
                     "Postgres refused CREATE EXTENSION vector. "
                     "Install pgvector and allow the extension on this database."
                 ) from exc
+            register_vector(self._conn)
             row = self._conn.execute(
                 "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
             ).fetchone()
