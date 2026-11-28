@@ -13,6 +13,7 @@ from itertools import pairwise
 from typing import Protocol
 
 from contextly.config import Settings
+from contextly.registry import Registry
 from contextly.text import tokenize
 
 
@@ -99,15 +100,13 @@ class GeminiEmbedder:
         return vectors
 
 
+EMBEDDERS: Registry[Embedder] = Registry("embedding provider")
+EMBEDDERS.register("local-hash", lambda settings: HashEmbedder())
+EMBEDDERS.register("gemini", lambda settings: GeminiEmbedder(settings))
+
+
 def build_embedder(settings: Settings) -> Embedder:
-    provider = settings.resolved_embedding_provider()
-    if provider == "local-hash":
-        return HashEmbedder()
-    if provider == "gemini":
-        return GeminiEmbedder(settings)
-    raise ValueError(
-        f"Unknown embedding provider '{provider}'. Use auto, gemini, or local-hash."
-    )
+    return EMBEDDERS.build(settings.resolved_embedding_provider(), settings)
 
 
 def _normalize(vector: list[float]) -> list[float]:

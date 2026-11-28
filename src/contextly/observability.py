@@ -39,6 +39,7 @@ class QueryObserver:
             "filters": result.filters,
             "rewrites": result.rewrites,
             "generator": result.generator,
+            "pipeline": result.pipeline,
             "answer": result.answer,
             "chunks": [
                 {
@@ -47,6 +48,7 @@ class QueryObserver:
                     "metadata": chunk.metadata,
                     "score": chunk.score,
                     "rerank_score": chunk.rerank_score,
+                    "signals": chunk.signals,
                     "citation": chunk.citation,
                 }
                 for chunk in result.chunks
@@ -70,6 +72,7 @@ class QueryObserver:
                     metadata={
                         "query_id": record["query_id"],
                         "generator": result.generator,
+                        "pipeline": result.pipeline,
                         "rewrites": result.rewrites,
                     },
                 ):

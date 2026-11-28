@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import tomllib
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -58,6 +60,13 @@ class Settings:
     mmr_lambda: float = 0.7
     chunker: str = "section"
     query_rewrite: str = "off"
+    retriever: str = "dense"
+    reranker: str = "hybrid"
+    generator: str = "auto"
+    answer_prompt: str = "answer@v1"
+    rewrite_prompt: str = "rewrite@v1"
+    rrf_k: int = 60
+    profile: str = ""
     parent_chunk_size: int = 2000
     child_chunk_size: int = 400
     child_chunk_overlap: int = 50
@@ -92,6 +101,10 @@ class Settings:
             hnsw_search_ef=_env_int("HNSW_SEARCH_EF", 100),
             chunker=os.getenv("CHUNKER", "fixed").strip().lower() or "fixed",
             query_rewrite=os.getenv("QUERY_REWRITE", "off").strip().lower() or "off",
+            retriever=os.getenv("RETRIEVER", "dense").strip().lower() or "dense",
+            reranker=os.getenv("RERANKER", "hybrid").strip().lower() or "hybrid",
+            generator=os.getenv("GENERATOR", "auto").strip().lower() or "auto",
+            answer_prompt=os.getenv("ANSWER_PROMPT", "answer@v1").strip() or "answer@v1",
             parent_chunk_size=_env_int("PARENT_CHUNK_SIZE", 2000),
             child_chunk_size=_env_int("CHILD_CHUNK_SIZE", 400),
             child_chunk_overlap=_env_int("CHILD_CHUNK_OVERLAP", 50),
@@ -103,6 +116,33 @@ class Settings:
             langfuse_secret_key=os.getenv("LANGFUSE_SECRET_KEY") or None,
             langfuse_host=os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com"),
         )
+
+    def with_profile(self, path: Path) -> Settings:
+        """Overlay a TOML profile. Keys the profile sets win over the environment.
+
+        Tables are only for readability: `[retrieve] candidate_k = 30` and a
+        top-level `candidate_k = 30` mean the same thing. An unknown key raises
+        so a typo cannot silently fall back to a default.
+        """
+        raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        overrides = _flatten_profile(raw, Path(path))
+        overrides.setdefault("profile", str(overrides.pop("name", Path(path).stem)))
+        overrides.pop("description", None)
+        known = {item.name: item for item in fields(self)}
+        unknown = sorted(set(overrides) - set(known))
+        if unknown:
+            raise ValueError(f"Profile {path} sets unknown settings: {', '.join(unknown)}")
+        coerced: dict[str, Any] = {}
+        for key, value in overrides.items():
+            if key in {"chroma_path", "query_log_path"} and value is not None:
+                value = Path(value)
+            coerced[key] = value
+        return replace(self, **coerced)
+
+    def resolved_generator(self) -> str:
+        if self.generator == "auto":
+            return "gemini" if self.gemini_api_key else "extractive"
+        return self.generator
 
     def resolved_embedding_provider(self) -> str:
         if self.embedding_provider == "auto":
@@ -130,3 +170,23 @@ class Settings:
         raise ValueError(
             f"Unknown vector store '{choice}'. Use auto, chroma, or pgvector."
         )
+
+
+def load_settings(profile: Path | str | None = None) -> Settings:
+    """Environment settings, overlaid by `profile` or the `PROFILE` variable."""
+    settings = Settings.from_env()
+    chosen = profile or _env_text("PROFILE")
+    return settings.with_profile(Path(chosen)) if chosen else settings
+
+
+def _flatten_profile(raw: dict[str, Any], path: Path) -> dict[str, Any]:
+    flat: dict[str, Any] = {}
+    for key, value in raw.items():
+        items = value.items() if isinstance(value, dict) else [(key, value)]
+        for inner_key, inner_value in items:
+            if isinstance(inner_value, dict):
+                raise ValueError(f"Profile {path}: nested table '{key}.{inner_key}' is not supported")
+            if inner_key in flat:
+                raise ValueError(f"Profile {path} sets '{inner_key}' twice")
+            flat[inner_key] = inner_value
+    return flat

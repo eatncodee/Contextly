@@ -22,6 +22,8 @@ from contextly.ingestion.chunker import (
     parse_sections,
     section_keys,
 )
+from contextly.prompts import load_prompt
+from contextly.registry import Registry
 from contextly.text import cosine, json_strings, sentences, sha256_text
 
 _SENTENCE_SPAN = re.compile(r".+?(?:[.!?](?=\s+[A-Z0-9]|$)|\Z)", re.DOTALL)
@@ -55,15 +57,15 @@ class _Span:
     proposition_source: str = ""
 
 
+CHUNKERS: Registry[ChunkingStrategy] = Registry("chunker")
+
+
 def register_chunker(
     name: str,
     builder: Callable[[Settings, Embedder], ChunkingStrategy],
 ) -> None:
     """Add a chunker. `builder` receives settings and the active embedder."""
-    key = name.strip().lower()
-    if not key:
-        raise ValueError("chunker name must not be empty")
-    _BUILDERS[key] = builder
+    CHUNKERS.register(name, builder)
 
 
 def build_chunker(
@@ -71,12 +73,11 @@ def build_chunker(
     settings: Settings,
     embedder: Embedder | None = None,
 ) -> ChunkingStrategy:
-    key = name.strip().lower()
-    builder = _BUILDERS.get(key)
-    if builder is None:
-        known = ", ".join(sorted(_BUILDERS))
-        raise ValueError(f"unknown chunker '{name}'. Known chunkers: {known}")
-    return builder(settings, embedder or HashEmbedder())
+    return CHUNKERS.build(name, settings, embedder or HashEmbedder())
+
+
+def chunker_names() -> list[str]:
+    return CHUNKERS.names()
 
 
 class WindowChunker:
@@ -364,6 +365,7 @@ class _GeminiFacts:
     def __init__(self, settings: Settings) -> None:
         from openai import OpenAI
 
+        self._prompt = load_prompt("propositions@v1")
         self._model = settings.chat_model
         self._client = OpenAI(
             api_key=settings.gemini_api_key,
@@ -375,15 +377,8 @@ class _GeminiFacts:
             model=self._model,
             temperature=0,
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Split the passage into standalone factual sentences. "
-                        "Reply with a JSON object {\"facts\": [\"...\"]}. "
-                        "Use only words from the passage."
-                    ),
-                },
-                {"role": "user", "content": text},
+                {"role": "system", "content": self._prompt.system},
+                {"role": "user", "content": self._prompt.render_user(passage=text)},
             ],
         )
         raw = response.choices[0].message.content or ""
@@ -713,7 +708,6 @@ def _agentic(settings: Settings, embedder: Embedder) -> ChunkingStrategy:
     )
 
 
-_BUILDERS: dict[str, Callable[[Settings, Embedder], ChunkingStrategy]] = {}
 for _name, _builder in (
     ("fixed", _fixed),
     ("fixed-overlap", _fixed_overlap),

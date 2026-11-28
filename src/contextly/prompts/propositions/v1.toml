@@ -1,0 +1,5 @@
+name = "propositions"
+version = "v1"
+description = "Split a passage into standalone facts for the agentic chunker."
+system = """Split the passage into standalone factual sentences. Reply with a JSON object {"facts": ["..."]}. Use only words from the passage."""
+user = """{passage}"""

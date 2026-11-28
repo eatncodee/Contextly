@@ -9,12 +9,13 @@ from pathlib import Path
 
 from contextly.app import ProductionRAG
 from contextly.compare import evaluate_chunker, record_chunker_result
-from contextly.config import Settings
+from contextly.config import load_settings
 from contextly.indexing.filters import MetadataFilter, parse_filter_expression
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="contextly")
+    parser.add_argument("--profile", type=Path, help="Pipeline profile TOML. Overrides the environment.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     ingest = sub.add_parser("ingest", help="Chunk a file or directory and write the ANN index")
@@ -52,6 +53,7 @@ def main(argv: list[str] | None = None) -> None:
     compare.add_argument("--evaluator", choices=("heuristic", "ragas"), default="heuristic")
 
     sub.add_parser("stats", help="Show index size and ANN settings")
+    sub.add_parser("components", help="List every registered implementation for each stage")
     sub.add_parser("reset", help="Delete the active vector collection")
 
     serve = sub.add_parser("serve", help="Run the HTTP API")
@@ -59,7 +61,12 @@ def main(argv: list[str] | None = None) -> None:
     serve.add_argument("--port", type=int, default=8000)
 
     args = parser.parse_args(argv)
-    settings = Settings.from_env()
+    if args.command == "components":
+        print(json.dumps(_components(), indent=2))
+        return
+    if args.profile and not args.profile.exists():
+        parser.error(f"profile not found: {args.profile}")
+    settings = load_settings(args.profile)
     if args.command == "ingest" and args.chunker:
         settings = replace(settings, chunker=args.chunker.strip().lower())
     if args.command == "query" and args.rewrite:
@@ -114,6 +121,7 @@ def main(argv: list[str] | None = None) -> None:
                 {
                     "answer": result.answer,
                     "generator": result.generator,
+                    "pipeline": result.pipeline,
                     "rewrites": result.rewrites,
                     "filters": result.filters,
                     "citations": [citation.as_dict() for citation in result.citations],
@@ -179,6 +187,7 @@ def main(argv: list[str] | None = None) -> None:
                     "embedding_provider": rag.embedder.name,
                     "vector_store": rag.settings.resolved_vector_store(),
                     "chunker": rag.settings.chunker,
+                    "pipeline": rag.describe(),
                     "index": rag.store.index_metadata(),
                 },
                 indent=2,
@@ -192,6 +201,26 @@ def main(argv: list[str] | None = None) -> None:
         from contextly.interfaces.api import create_app
 
         uvicorn.run(create_app(rag=rag), host=args.host, port=args.port)
+
+
+def _components() -> dict[str, list[str]]:
+    from contextly.generation.generator import GENERATORS
+    from contextly.generation.reranker import RERANKERS
+    from contextly.generation.rewrite import REWRITERS
+    from contextly.indexing.embeddings import EMBEDDERS
+    from contextly.ingestion.strategies import chunker_names
+    from contextly.prompts import available_versions, prompt_names
+    from contextly.retrieval.base import RETRIEVERS
+
+    return {
+        "embedder": EMBEDDERS.names(),
+        "chunker": chunker_names(),
+        "retriever": RETRIEVERS.names(),
+        "query_rewrite": REWRITERS.names(),
+        "reranker": RERANKERS.names(),
+        "generator": GENERATORS.names(),
+        "prompts": [f"{name}@{version}" for name in prompt_names() for version in available_versions(name)],
+    }
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ from collections.abc import Callable
 from typing import Protocol
 
 from contextly.config import Settings
+from contextly.prompts import load_prompt
+from contextly.registry import Registry
 from contextly.text import content_tokens, json_strings
 
 _CLAUSE = re.compile(r"\s+(?:and|or)\s+|;\s*", re.IGNORECASE)
@@ -23,20 +25,15 @@ class QueryRewriter(Protocol):
         """Return search strings. The first entry is the original question."""
 
 
+REWRITERS: Registry[QueryRewriter] = Registry("query rewrite")
+
+
 def register_rewriter(name: str, builder: Callable[[Settings], QueryRewriter]) -> None:
-    key = name.strip().lower()
-    if not key:
-        raise ValueError("rewriter name must not be empty")
-    _BUILDERS[key] = builder
+    REWRITERS.register(name, builder)
 
 
 def build_rewriter(settings: Settings) -> QueryRewriter:
-    key = settings.query_rewrite.strip().lower()
-    builder = _BUILDERS.get(key)
-    if builder is None:
-        known = ", ".join(sorted(_BUILDERS))
-        raise ValueError(f"unknown query rewrite '{settings.query_rewrite}'. Known: {known}")
-    return builder(settings)
+    return REWRITERS.build(settings.query_rewrite, settings)
 
 
 class IdentityRewriter:
@@ -71,6 +68,7 @@ class GeminiRewriter:
 
         if not settings.gemini_api_key:
             raise ValueError("QUERY_REWRITE=gemini requires GEMINI_API_KEY")
+        self._prompt = load_prompt(settings.rewrite_prompt)
         self._model = settings.chat_model
         self._client = OpenAI(
             api_key=settings.gemini_api_key,
@@ -82,15 +80,8 @@ class GeminiRewriter:
             model=self._model,
             temperature=0,
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Write three short search queries for a document index. "
-                        "Reply with a JSON object {\"queries\": [\"...\"]}. "
-                        "Do not answer the question."
-                    ),
-                },
-                {"role": "user", "content": question},
+                {"role": "system", "content": self._prompt.system},
+                {"role": "user", "content": self._prompt.render_user(question=question)},
             ],
         )
         raw = response.choices[0].message.content or ""
@@ -118,7 +109,6 @@ def _gemini(settings: Settings) -> QueryRewriter:
     return GeminiRewriter(settings)
 
 
-_BUILDERS: dict[str, Callable[[Settings], QueryRewriter]] = {}
 for _name, _builder in (
     ("off", _identity),
     ("heuristic", _heuristic),

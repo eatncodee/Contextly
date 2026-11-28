@@ -47,6 +47,10 @@ class VectorIndex(Protocol):
     ) -> list[RetrievedChunk]:
         ...
 
+    def scan(self, filters: MetadataFilter | None = None) -> list[RetrievedChunk]:
+        """Every chunk that passes `filters`, evaluated inside the store. Score is 0."""
+        ...
+
 
 def open_store(settings: Settings, embedder: Embedder) -> VectorIndex:
     """Open pgvector when `DATABASE_URL` is set, otherwise the local Chroma index."""
