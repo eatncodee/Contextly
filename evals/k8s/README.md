@@ -14,17 +14,27 @@ Each answerable item has a short gold answer and one or more
 `{source, quote}` evidence entries. Every quote is an exact substring of its
 source file, which `uv run contextly golden-check` enforces (CI runs it too).
 Retrieval relevance is judged against the quote, not a chunk id, so the same
-set scores any chunker.
+set scores any chunker: a chunk from the same source (or a listed
+`alternatives` page that states the same fact) must contain an unbroken,
+in-order run of at least max(half the quote, min(quote length, 8)) of its
+words.
 
 **Near-miss** items are on-topic but ask for a detail no page states, and
 each was grep-verified across the whole corpus. Some are traps: a nearby
 page states a *different* number (for example a Lease duration for the API
 server rather than the kubelet). Answering them is a hallucination.
 
-Known limits: version questions quote the bare
-`*Feature state: Kubernetes vX [state]*` line, so a page with several such
-lines can credit the wrong chunk. A few quotes span single line breaks or
-contain inline HTML exactly as the source does.
+Version questions pair the `*Feature state: Kubernetes vX [state]*` line
+with a sentence naming the feature, so another feature's badge on the same
+page cannot earn credit. A few quotes contain inline HTML exactly as the
+source does.
+
+`changes/` records every repair with its reason. The 2026-11-28 audit
+rewrote 65 items: feature-identifying version evidence, alternatives for
+facts stated on several pages, minimal quotes that sibling sentences cannot
+satisfy, gold answers trimmed to what the evidence says, one duplicate
+replaced, and agent follow-ups that name their topic rewritten so they need
+memory.
 
 Authoring: drafted by four parallel LLM authors, one per corpus slice, under
 fixed category and difficulty quotas, then validated mechanically.
