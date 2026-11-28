@@ -46,3 +46,20 @@ def test_planner_splits_compound_messages_and_resolves_pronouns():
     assert planner.plan("How do I stop it from running on some nodes?", []) == [
         "How do I stop it from running on some nodes?"
     ]
+
+
+def test_a_declined_turn_does_not_steal_the_follow_up_topic():
+    planner = HeuristicPlanner()
+    history = [
+        Turn("user", "How many days are refunds allowed?", []),
+        Turn("assistant", "Refunds are allowed within 14 days.", [{"section_title": "Refunds"}]),
+        Turn("user", "What is the capital of France?", []),
+        Turn("assistant", "The documents do not contain information about that.", []),
+    ]
+    (resolved,) = planner.plan("How long do they last?", history)
+    assert "Refunds" in resolved
+
+    bare = [Turn("user", "How do I tune it for production deployments?", [])]
+    (fallback,) = planner.plan("How does it work for staging?", bare)
+    topic = fallback.split("(about: ", 1)[1].rstrip(")")
+    assert "it" not in topic.split() and "deployments" in topic

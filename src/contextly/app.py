@@ -21,7 +21,7 @@ from contextly.generation.rewrite import build_rewriter
 from contextly.indexing.base import open_store
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
-from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path
+from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path, source_lock
 from contextly.ingestion.strategies import build_chunker
 from contextly.observability import QueryObserver
 from contextly.retrieval.base import build_retriever
@@ -80,8 +80,11 @@ class ProductionRAG:
             self.retriever.invalidate()
 
     def delete_source(self, source: str, principal: Principal | None = None) -> int:
-        """Delete a source's chunks within the principal's tenant. Returns how many were removed."""
-        deleted = self.store.delete_source(source, tenant=principal.tenant if principal else None)
+        """Delete a source's chunks the principal can read. `None` deletes across every tenant."""
+        tenant = principal.tenant if principal else None
+        groups = principal.groups if principal else None
+        with source_lock(tenant or "", source):
+            deleted = self.store.delete_source(source, tenant=tenant, groups=groups)
         self.retriever.invalidate()
         return deleted
 

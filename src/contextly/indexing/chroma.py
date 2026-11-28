@@ -161,10 +161,10 @@ class ChromaStore:
         )
         self._bump()
 
-    def delete_source(self, source: str, tenant: str | None = None) -> int:
-        where: dict = {"source": source}
-        if tenant is not None:
-            where = {"$and": [{"source": source}, {"tenant_id": tenant}]}
+    def delete_source(
+        self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> int:
+        where = MetadataFilter(source=source, tenant=tenant, groups=groups).to_where()
         existing = self.collection.get(where=where)
         ids = existing.get("ids") or []
         if ids:

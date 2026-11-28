@@ -81,19 +81,33 @@ class GeminiPlanner:
 def _topic(history: Sequence[Turn]) -> str | None:
     """What a pronoun most likely points at: the section the last answer cited.
 
-    A section title names the subject without repeating the previous
-    question's other words, which would pull retrieval back to the old
-    answer. Without a cited answer, fall back to the previous question's
-    three most specific words.
+    A declined turn has no citations, so scanning back for the last *cited*
+    assistant answer keeps the subject instead of falling onto the declined
+    question. When no cited answer exists (or its title is empty), fall back
+    to the three most specific non-anaphora words of the user question that
+    answer responded to.
     """
-    for turn in reversed(history):
-        if turn.role == "assistant" and turn.citations:
-            title = str(turn.citations[0].get("section_title") or "").strip()
-            if title and title.lower() != "document":
-                return title
-        if turn.role == "user":
-            words = sorted(content_tokens(turn.content), key=len, reverse=True)[:3]
-            return " ".join(words) or None
+    cited_at: int | None = None
+    for index in range(len(history) - 1, -1, -1):
+        turn = history[index]
+        if turn.role != "assistant" or not turn.citations:
+            continue
+        cited_at = index
+        title = str(turn.citations[0].get("section_title") or "").strip()
+        if title and title.lower() != "document":
+            return title
+        break
+    start = cited_at if cited_at is not None else len(history)
+    for turn in reversed(history[:start]):
+        if turn.role != "user":
+            continue
+        words = [
+            word
+            for word in sorted(content_tokens(turn.content), key=len, reverse=True)
+            if word not in _ANAPHORA
+        ][:3]
+        if words:
+            return " ".join(words)
     return None
 
 

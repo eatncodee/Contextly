@@ -122,6 +122,21 @@ def test_caller_errors_do_not_trip_the_breaker():
     assert breaker.state == "closed"
 
 
+def test_a_base_exception_in_the_half_open_trial_frees_the_slot():
+    clock = Clock()
+    breaker = CircuitBreaker(failure_threshold=1, reset_after=5, clock=clock)
+    with pytest.raises(TransientError):
+        breaker.call(lambda: (_ for _ in ()).throw(TransientError("x")))
+    clock.now = 6
+
+    def boom():
+        raise KeyboardInterrupt()
+
+    with pytest.raises(KeyboardInterrupt):
+        breaker.call(boom)
+    assert breaker.call(lambda: "ok") == "ok"
+
+
 def test_half_open_admits_a_single_trial_call():
     clock = Clock()
     breaker = CircuitBreaker(failure_threshold=1, reset_after=5, clock=clock)

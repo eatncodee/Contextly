@@ -62,6 +62,26 @@ def test_acl_groups_restrict_chunks_inside_a_tenant(tmp_path: Path):
     assert "March" in insider.answer
 
 
+def test_delete_only_removes_chunks_the_caller_can_read(tmp_path: Path):
+    rag = _rag(tmp_path)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "hr.md").write_text("# HR\n\n## Pay\n\nSalaries are reviewed every March.\n", encoding="utf-8")
+    (docs / "eng.md").write_text("# Eng\n\n## Deploy\n\nDeploys happen on Fridays.\n", encoding="utf-8")
+    rag.ingest(docs / "hr.md", tenant="acme", acl=["hr"])
+    rag.ingest(docs / "eng.md", tenant="acme", acl=["eng"])
+    before = rag.store.count()
+    assert before >= 2
+
+    eng = Principal(tenant="acme", groups=("eng",))
+    assert rag.delete_source("hr.md", principal=eng) == 0
+    assert rag.store.count() == before
+    removed = rag.delete_source("eng.md", principal=eng)
+    assert removed >= 1
+    assert rag.store.count() == before - removed
+    assert [row["source"] for row in rag.store.list_sources(tenant="acme")] == ["hr.md"]
+
+
 def test_a_failing_file_is_reported_and_keeps_its_old_version(tmp_path: Path):
     rag = _rag(tmp_path)
     corpus = _doc(tmp_path / "docs", "Refunds are allowed within 30 days.")

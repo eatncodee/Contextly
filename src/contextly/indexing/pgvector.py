@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
+from pgvector import Vector
 from psycopg import sql
 from psycopg.types.json import Json
 
@@ -35,27 +36,25 @@ class PgVectorStore:
         self._dsn: str = settings.database_url
         self._table = _table_name(settings.collection_name)
         self._lock = threading.RLock()
+        self._iterative_scan = False
         self._connect()
         self._open_collection()
 
     def _connect(self) -> None:
         import psycopg
-        from pgvector.psycopg import register_vector
 
         try:
-            self._conn = psycopg.connect(self._dsn, connect_timeout=10)
+            self._conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
         except psycopg.OperationalError as exc:
             raise RuntimeError(
                 "Could not open the pgvector database. "
                 "Check DATABASE_URL and that Postgres is reachable."
             ) from exc
-        register_vector(self._conn)
-        row = self._conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'").fetchone()
-        self._iterative_scan = _version(row[0] if row else "0") >= (0, 8)
-        self._conn.autocommit = True
 
     def _open_collection(self) -> None:
         with self._lock:
+            from pgvector.psycopg import register_vector
+
             try:
                 self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             except Exception as exc:
@@ -63,6 +62,11 @@ class PgVectorStore:
                     "Postgres refused CREATE EXTENSION vector. "
                     "Install pgvector and allow the extension on this database."
                 ) from exc
+            register_vector(self._conn)
+            row = self._conn.execute(
+                "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+            ).fetchone()
+            self._iterative_scan = _version(row[0] if row else "0") >= (0, 8)
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS contextly_revisions (
@@ -246,22 +250,24 @@ class PgVectorStore:
             """
         ).format(sql.Identifier(self._table))
         rows = [
-            (chunk.id, chunk.text, embedding, Json(chunk.metadata))
+            (chunk.id, chunk.text, Vector(embedding), Json(chunk.metadata))
             for chunk, embedding in zip(chunks, embeddings, strict=True)
         ]
         with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
             cursor.executemany(statement, rows)
             self._bump(cursor)
 
-    def delete_source(self, source: str, tenant: str | None = None) -> int:
+    def delete_source(
+        self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
+    ) -> int:
+        where_sql, params = MetadataFilter(source=source, tenant=tenant, groups=groups).to_sql()
         with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
             self._bump(cursor)
             cursor.execute(
-                sql.SQL(
-                    "DELETE FROM {} WHERE metadata->>'source' = %s "
-                    "AND (%s::text IS NULL OR metadata->>'tenant_id' = %s)"
-                ).format(sql.Identifier(self._table)),
-                (source, tenant, tenant),
+                sql.SQL("DELETE FROM {} WHERE {}").format(
+                    sql.Identifier(self._table), sql.SQL(where_sql)
+                ),
+                params,
             )
             return max(cursor.rowcount, 0)
 
@@ -282,8 +288,6 @@ class PgVectorStore:
     def reset(self) -> Path:
         """Drop this collection's table. Other collections in the database stay."""
         with self._lock:
-            with self._conn.cursor() as cursor:
-                self._bump(cursor)
             self._conn.execute(
                 sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(self._table))
             )
@@ -291,7 +295,11 @@ class PgVectorStore:
                 "DELETE FROM contextly_collections WHERE name = %s",
                 (self._table,),
             )
+            with self._conn.cursor() as cursor:
+                self._bump(cursor)
             self._conn.close()
+        self._connect()
+        self._open_collection()
         return Path(f"pgvector:{self.settings.collection_name}")
 
     def search(
@@ -305,7 +313,7 @@ class PgVectorStore:
             return []
         limit = min(candidate_k or self.settings.candidate_k, total)
         where_sql, where_params = filters.to_sql() if filters else ("", [])
-        embedding = self.embedder.embed_query(query)
+        embedding = Vector(self.embedder.embed_query(query))
         statement = sql.SQL(
             """
             SELECT id, document, metadata, (embedding <=> %s) AS distance
@@ -319,16 +327,20 @@ class PgVectorStore:
             where=sql.SQL("WHERE " + where_sql) if where_sql else sql.SQL(""),
         )
         params: list[object] = [embedding, *where_params, embedding, limit]
+        relaxed = bool(where_sql) and self._iterative_scan
         with self._lock, self._conn.transaction():
             ef_search = int(self.settings.hnsw_search_ef)
             self._conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search}")
-            if where_sql and self._iterative_scan:
+            if relaxed:
                 # Without this, HNSW returns ef_search neighbors and the WHERE
                 # clause filters them afterwards, so a small tenant or ACL slice
                 # can come back short or empty. Iterative scans keep walking the
                 # graph until enough rows pass the filter (pgvector >= 0.8).
                 self._conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
             rows = self._conn.execute(statement, params).fetchall()
+        if relaxed:
+            # relaxed_order does not guarantee distance order; sort in Python.
+            rows = sorted(rows, key=lambda row: float(row[3]) if row[3] is not None else 1.0)
         hits: list[RetrievedChunk] = []
         for chunk_id, document, metadata, distance in rows:
             similarity = 1.0 - float(distance if distance is not None else 1.0)

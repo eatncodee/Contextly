@@ -122,3 +122,11 @@ def test_listing_and_ingest_respect_acl_groups(tmp_path: Path):
     assert client.post("/ingest", files={"file": ("p.md", DOC, "text/markdown")}, data={"acl": "eng"}, headers=eng).status_code == 200
     assert client.get("/documents", headers=ops).json()["documents"] == []
     assert [d["source"] for d in client.get("/documents", headers=eng).json()["documents"]] == ["p.md"]
+
+
+def test_a_writer_without_groups_may_only_grant_the_public_acl(tmp_path: Path):
+    client = _client(tmp_path)
+    upload = {"file": ("p.md", DOC, "text/markdown")}
+    writer = {"x-api-key": WRITER}
+    assert client.post("/ingest", files=upload, data={"acl": "eng"}, headers=writer).status_code == 403
+    assert client.post("/ingest", files=upload, data={"acl": "*"}, headers=writer).status_code == 200

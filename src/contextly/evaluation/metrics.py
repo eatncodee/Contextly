@@ -4,11 +4,11 @@ Relevance is judged against verbatim evidence, not chunk ids. A chunk is
 relevant to an evidence quote when it comes from the same source (or from
 one of the quote's listed alternatives) and contains an unbroken, in-order
 run of the quote's words at least `required_run(n)` long, where n is the
-quote's length in words: half the quote, but never fewer than
-min(n, 8) words. Short quotes such as a feature-state line must therefore
+quote's length in words: the whole quote when n <= 8, otherwise half the
+quote rounded up. Short quotes such as a feature-state line must therefore
 match exactly, a sibling sentence that merely shares vocabulary does not
-count, and a quote split across two chunks still credits the chunk holding
-its larger half.
+count, and a quote split across two chunks credits whichever chunk holds a
+long enough piece.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ _CITATION = re.compile(r"\s*\[[^\[\]]*\|[^\[\]]*\|[^\[\]]*\]")
 
 
 def required_run(words: int) -> int:
-    return max(math.ceil(0.5 * words), min(words, 8))
+    return words if words <= 8 else math.ceil(0.5 * words)
 
 
 def longest_run(quote_tokens: Sequence[str], chunk_tokens: Sequence[str]) -> int:
@@ -74,8 +74,9 @@ def retrieval_scores(chunks: Sequence[RetrievedChunk], evidence: Sequence[Eviden
     """hit, recall, precision, MRR, and nDCG at k = len(chunks).
 
     nDCG credits each evidence item once, at the first rank that covers it,
-    against an ideal where every evidence item is found at rank 1, so it
-    never exceeds 1 and finding half the evidence cannot score a perfect 1.
+    against an ideal where each of the top min(k, len(evidence)) ranks holds
+    one evidence item. The score is clamped at 1 so a single chunk covering
+    several evidence items cannot exceed a perfect ranking.
     """
     if not evidence:
         return {}
@@ -87,12 +88,13 @@ def retrieval_scores(chunks: Sequence[RetrievedChunk], evidence: Sequence[Eviden
     found = [rank > 0 for rank in first_rank]
     first = next((rank for rank, flag in enumerate(relevant, start=1) if flag), 0)
     dcg = sum(1.0 / math.log2(rank + 1) for rank in first_rank if rank)
+    ideal = sum(1.0 / math.log2(rank + 1) for rank in range(1, min(len(chunks), len(evidence)) + 1))
     return {
         "hit": 1.0 if any(found) else 0.0,
         "recall": sum(found) / len(evidence),
         "precision": (sum(relevant) / len(chunks)) if chunks else 0.0,
         "mrr": (1.0 / first) if first else 0.0,
-        "ndcg": dcg / len(evidence),
+        "ndcg": min(dcg / ideal, 1.0) if ideal else 0.0,
     }
 
 
