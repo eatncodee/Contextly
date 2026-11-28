@@ -1,0 +1,13 @@
+name = "13-section-small"
+description = "Section chunks at 500 chars for tighter evidence."
+
+embedding_provider = "fastembed"
+chunker = "section"
+chunk_size = 500
+chunk_overlap = 80
+retriever = "hybrid"
+reranker = "cross-encoder"
+query_rewrite = "off"
+candidate_k = 40
+top_k = 5
+generator = "extractive"

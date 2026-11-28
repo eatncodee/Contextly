@@ -1,0 +1,13 @@
+name = "14-multi-query"
+description = "+ heuristic multi-query rewrite."
+
+embedding_provider = "fastembed"
+chunker = "section"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "hybrid"
+reranker = "cross-encoder"
+query_rewrite = "heuristic"
+candidate_k = 40
+top_k = 5
+generator = "extractive"

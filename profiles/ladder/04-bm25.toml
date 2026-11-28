@@ -1,0 +1,13 @@
+name = "04-bm25"
+description = "Sparse BM25 retrieval instead of hashed dense vectors."
+
+embedding_provider = "local-hash"
+chunker = "section"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "bm25"
+reranker = "none"
+query_rewrite = "off"
+candidate_k = 20
+top_k = 5
+generator = "extractive"

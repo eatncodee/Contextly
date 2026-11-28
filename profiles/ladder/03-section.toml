@@ -1,0 +1,13 @@
+name = "03-section"
+description = "Chunks never cross a heading."
+
+embedding_provider = "local-hash"
+chunker = "section"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "dense"
+reranker = "none"
+query_rewrite = "off"
+candidate_k = 20
+top_k = 5
+generator = "extractive"

@@ -1,0 +1,13 @@
+name = "07-heuristic-rerank"
+description = "+ heuristic reranker (semantic, BM25, section title, MMR)."
+
+embedding_provider = "fastembed"
+chunker = "section"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "hybrid"
+reranker = "hybrid"
+query_rewrite = "off"
+candidate_k = 20
+top_k = 5
+generator = "extractive"
