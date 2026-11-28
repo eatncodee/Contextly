@@ -1,0 +1,27 @@
+{
+  "profile": "ci",
+  "dataset_fingerprint": "e5bf0b1cd7e1",
+  "metrics": {
+    "hit@k": 0.9141,
+    "recall@k": 0.8945,
+    "precision@k": 0.2156,
+    "mrr@k": 0.8125,
+    "ndcg@k": 0.8276,
+    "citation_support": 0.3646,
+    "answered_citation_support": 0.4204,
+    "citation_recall": 0.582,
+    "answered_citation_recall": 0.6712,
+    "citation_validity": 1.0,
+    "answer_f1": 0.2131,
+    "answered_f1": 0.2457,
+    "faithfulness": 1.0,
+    "false_refusal_rate": 0.1328,
+    "refusal_accuracy": 0.4688,
+    "refusal_accuracy_out_of_scope": 0.75,
+    "refusal_accuracy_near_miss": 0.1875,
+    "error_rate": 0.0,
+    "latency_p50_ms": 3071.8595,
+    "latency_p95_ms": 4457.4189,
+    "quality": 0.5507
+  }
+}
