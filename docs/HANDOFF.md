@@ -11,16 +11,24 @@ branches without asking. Merge with `gh pr merge N --merge`.
 
 ## 2. Open work, in order
 
-1. **Unanswerable detection** is the weakest stage: the best stack refuses
-   41% of unanswerable questions (6% of near-misses), and a dev-chosen
-   rerank threshold reaches only 0.33 on held-out (`results/calibration.json`).
-2. **Agent mixed tasks** answer the unanswerable part 75% of the time
-   (`results/agent.json`).
-3. **Optimizer** (`contextly optimize`) is built and tested but has never
-   run on the full set; no `results/optimize.json` exists.
-4. **LLM generation** is not benchmarked (needs `GEMINI_API_KEY`).
-5. Lower-severity review notes not yet fixed: `gate` does not check that the
-   baseline's profile matches the profile being run.
+1. **Section chunker treats `#` lines inside fenced code blocks as
+   headings.** Example: `cron-jobs.md` gets the section path `* * * * *`,
+   `secret.md` gets `NAME TYPE DATA AGE`. Fix the heading parser to skip
+   fences (and strip `{#anchor}` suffixes), then re-run the ladder, since
+   section paths feed chunk boundaries and citations.
+2. **Gemini runs blocked by the free-tier quota** (500 requests per day per
+   project). Still to record once quota allows (or billing is on):
+   - `contextly --profile profiles/production-gemini.toml agent-eval --out results/agent-gemini.json`
+     (a run on 2026-12-04 hit 189 quota errors and was discarded);
+   - RAGAS on `evals/k8s/ragas_sample.json`: ingest `evals/k8s/corpus` with
+     the `production-gemini` profile into a scratch `CHROMA_PATH`, then
+     `contextly --profile profiles/production-gemini.toml eval evals/k8s/ragas_sample.json --evaluator ragas`.
+     A 3-question check scored faithfulness 1.0 on all three.
+3. **Offline refusal** stays weak (59% of unanswerable refused by
+   `production`); with Gemini it is 100%. The agent's mixed tasks answer the
+   unanswerable part 75% of the time offline.
+4. `gate` does not check that the baseline's profile matches the profile
+   being run.
 
 ## 3. Everything that exists
 

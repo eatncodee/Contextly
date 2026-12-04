@@ -10,6 +10,11 @@ measured end to end on a 160-question Kubernetes golden set.
   0.402 → **0.902**, hit@5 0.422 → **0.938**, MRR 0.285 → **0.862**.
 - Best stack: BGE-small embeddings + hybrid RRF retrieval +
   cross-encoder rerank + parent-child chunking.
+- Same stack with Gemini answers behind a citation guard: quality
+  **0.821**, all 32 unanswerable questions declined at a 7.8%
+  false-refusal rate, citation support 0.48 → **0.81**, answer F1
+  0.20 → 0.54; 134 of 136 model replies were accepted by the
+  citation guard (7 after one re-ask), 2 fell back to quoting.
 - Research agent (`results/agent.json`, production profile, 42 tasks):
   conversation memory lifts follow-up success from 0.27 to **0.45**;
   compound-question success 0.55 with no hallucinated parts.
@@ -54,15 +59,15 @@ measured end to end on a 160-question Kubernetes golden set.
 ## Stack
 
 Python 3.14, FastAPI, LangGraph, Chroma/pgvector, ONNX (fastembed BGE +
-cross-encoder), uv, GitHub Actions.
+cross-encoder), Gemini, RAGAS, Langfuse, uv, GitHub Actions.
 
 ## Known limits (measured)
 
-- Refusing unanswerable questions is the weakest stage: the best stack
-  refuses 41% of them and 6% of near-miss ones. A rerank-score threshold
+- Offline (no LLM), refusing unanswerable questions is the weakest
+  stage: 59% refused with the threshold, and a rerank-score threshold
   chosen on dev (0.725) did not generalize: held-out refusal accuracy
   0.33 on 6 unanswerable items (`results/calibration.json`).
 - Mixed answerable + unanswerable agent tasks still answer the
   unanswerable part 75% of the time (`results/agent.json`).
-- All numbers use the offline extractive generator; LLM answers are not
-  yet benchmarked.
+- The LLM numbers are one run on 160 questions (32 unanswerable); the
+  agent and RAGAS evaluations with Gemini are not yet recorded.
