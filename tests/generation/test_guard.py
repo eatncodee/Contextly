@@ -52,3 +52,9 @@ def test_a_heading_with_sentence_punctuation_does_not_split_its_citation():
 def test_an_uncited_sentence_is_still_reported_next_to_a_cited_one():
     check = check_citations("Pods restart on failure [pods.md | Pods | 3]. Jobs never retry.", CHUNKS)
     assert check.uncited == ["Jobs never retry."]
+
+
+def test_nul_characters_in_the_answer_cannot_fake_a_citation():
+    check = check_citations("Pods die. \x000\x00 Jobs retry [jobs.md | Jobs | 0].", CHUNKS)
+    assert check.uncited == ["Pods die."]
+    assert "\x00" not in check.text

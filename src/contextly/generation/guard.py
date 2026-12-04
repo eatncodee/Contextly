@@ -49,7 +49,7 @@ def check_citations(answer: str, chunks: list[RetrievedChunk]) -> CitationCheck:
             check.used_ids.append(chunk.id)
         return f"[{chunk.citation}]"
 
-    check.text = re.sub(r"[ \t]+([.,;:!?])", r"\1", _CITATION.sub(resolve, answer)).strip()
+    check.text = re.sub(r"[ \t]+([.,;:!?])", r"\1", _CITATION.sub(resolve, answer.replace("\x00", ""))).strip()
     # A section path such as "Ingress > What is Ingress?" contains sentence
     # punctuation, so citations are masked before splitting into sentences.
     labels: list[str] = []
