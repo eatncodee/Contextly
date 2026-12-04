@@ -63,7 +63,11 @@ class ProductionRAG:
         return path
 
     def ingest(
-        self, path: Path, tenant: str = DEFAULT_TENANT, acl: Sequence[str] = (PUBLIC_ACL,)
+        self,
+        path: Path,
+        tenant: str = DEFAULT_TENANT,
+        acl: Sequence[str] = (PUBLIC_ACL,),
+        writer_groups: tuple[str, ...] | None = None,
     ) -> IngestReport:
         try:
             return ingest_path(
@@ -75,6 +79,7 @@ class ProductionRAG:
                 chunker=self.chunker,
                 tenant=tenant,
                 acl=acl,
+                writer_groups=writer_groups,
             )
         finally:
             self.retriever.invalidate()
@@ -83,7 +88,7 @@ class ProductionRAG:
         """Delete a source's chunks the principal can read. `None` deletes across every tenant."""
         tenant = principal.tenant if principal else None
         groups = principal.groups if principal else None
-        with source_lock(tenant or "", source):
+        with source_lock(tenant or DEFAULT_TENANT, source):
             deleted = self.store.delete_source(source, tenant=tenant, groups=groups)
         self.retriever.invalidate()
         return deleted

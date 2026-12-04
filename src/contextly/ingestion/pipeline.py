@@ -16,7 +16,7 @@ from pathlib import Path
 from contextly.domain import Chunk, IngestReport
 from contextly.indexing.base import VectorIndex
 from contextly.indexing.embeddings import Embedder
-from contextly.indexing.filters import PUBLIC_ACL
+from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
 from contextly.ingestion.loaders import load_document, load_path
 from contextly.ingestion.strategies import ChunkingStrategy, SectionAwareChunker
 
@@ -29,6 +29,10 @@ DEFAULT_TENANT = "public"
 # (tenant, source) makes the last writer win instead.
 _SOURCE_LOCKS: dict[tuple[str, str], threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
+
+
+class SourceForbidden(PermissionError):
+    """The tenant holds chunks of this source that the writer cannot read."""
 
 
 def source_lock(tenant: str, source: str) -> threading.Lock:
@@ -46,7 +50,14 @@ def ingest_path(
     chunker: ChunkingStrategy | None = None,
     tenant: str = DEFAULT_TENANT,
     acl: Sequence[str] = (PUBLIC_ACL,),
+    writer_groups: tuple[str, ...] | None = None,
 ) -> IngestReport:
+    """Ingest every file under `path`, replacing earlier chunks of the same source.
+
+    With `writer_groups`, a source whose existing chunks the writer cannot
+    all read raises `SourceForbidden` instead of being replaced; otherwise a
+    writer could erase or overwrite a document its ACL hides from them.
+    """
     chunker = chunker or SectionAwareChunker(chunk_size, chunk_overlap)
     groups = sorted({group.strip().lower() for group in acl if group.strip()}) or [PUBLIC_ACL]
     report = IngestReport(sources=[], chunks_written=0, embedding_provider=embedder.name, chunker=chunker.name, tenant=tenant)
@@ -59,9 +70,13 @@ def ingest_path(
                 _stamp(chunk, tenant, groups, updated)
             embeddings = embedder.embed_documents([chunk.text for chunk in chunks]) if chunks else []
             with source_lock(tenant, source):
-                store.delete_source(source, tenant=tenant)
+                if writer_groups is not None:
+                    _check_writable(store, source, tenant, writer_groups)
+                store.delete_source(source, tenant=tenant, groups=writer_groups)
                 if chunks:
                     store.upsert(chunks, embeddings)
+        except SourceForbidden:
+            raise
         except Exception as exc:
             logger.exception("ingest failed for %s", source)
             report.failed.append({"source": source, "error": f"{type(exc).__name__}: {exc}"})
@@ -69,6 +84,13 @@ def ingest_path(
         report.chunks_written += len(chunks)
         report.sources.append(source)
     return report
+
+
+def _check_writable(store: VectorIndex, source: str, tenant: str, groups: tuple[str, ...]) -> None:
+    existing = len(store.scan(MetadataFilter(source=source, tenant=tenant)))
+    visible = len(store.scan(MetadataFilter(source=source, tenant=tenant, groups=groups)))
+    if existing > visible:
+        raise SourceForbidden(f"{source} exists with an ACL you cannot read")
 
 
 def _stamp(chunk: Chunk, tenant: str, acl: list[str], updated: str) -> None:

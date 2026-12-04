@@ -18,6 +18,7 @@ from contextly.app import ProductionRAG
 from contextly.config import Settings
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
+from contextly.ingestion.pipeline import SourceForbidden
 from contextly.resilience import TokenBucket
 from contextly.security import KeyRing, Principal
 
@@ -138,7 +139,10 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             with tempfile.TemporaryDirectory() as tmp:
                 dest = Path(tmp) / name
                 dest.write_bytes(content)
-                report = await run_in_threadpool(rag.ingest, dest, caller.tenant, groups)
+                writer_groups = caller.groups if keys is not None else None
+                report = await run_in_threadpool(rag.ingest, dest, caller.tenant, groups, writer_groups)
+        except SourceForbidden as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except UnsupportedFileType as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ValueError as exc:
