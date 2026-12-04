@@ -48,7 +48,7 @@ implementation per port, plus its parameters.
 | --- | --- | --- |
 | 0 | Foundation: lint/type/test gates, CI, docs | done |
 | 1 | Stage ports, registries, TOML profiles, versioned prompts | done |
-| 2 | Kubernetes docs corpus and golden set: answerable and unanswerable questions with gold chunks | done |
+| 2 | Kubernetes docs corpus and golden set: answerable and unanswerable questions with verbatim evidence quotes | done |
 | 3 | Eval harness: recall@k, precision@k, MRR, nDCG, citation validity, refusal accuracy, faithfulness, correctness. Ledger and baseline | done |
 | 4 | Strategy ladder: chunkers × retrievers × rerankers × query transforms, every row recorded | done |
 | 5 | Answer integrity: citation verification, re-ask then extractive fallback, refusal threshold, injection fencing | done |
@@ -59,4 +59,4 @@ implementation per port, plus its parameters.
 | 10 | Agent with memory: LangGraph, RAG as a tool, checkpointed state, agent eval | done |
 | 11 | Docker and compose with pgvector | done |
 | 13 | Autopilot: stage attribution, dev/test config search with Pareto frontier, production log mining into the golden set | done |
-| 12 | Case study and results write-up | planned |
+| 12 | Case study and results write-up: README results, Gemini benchmark, resume, screenshots | done (agent + RAGAS with Gemini pending, see HANDOFF) |
