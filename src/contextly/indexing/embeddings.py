@@ -67,6 +67,8 @@ class GeminiEmbedder:
         from google import genai
         from google.genai import types
 
+        # The index compares embedder names, so the name must change with the model.
+        self.name = f"gemini/{settings.embedding_model}"
         self.dim = settings.embedding_dim_gemini
         self._model = settings.embedding_model
         self.model_name = settings.embedding_model

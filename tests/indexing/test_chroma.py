@@ -54,3 +54,20 @@ def test_reset_removes_the_chroma_directory(tmp_path: Path):
     removed = store.reset()
     assert removed == settings.chroma_path
     assert not settings.chroma_path.exists()
+
+
+def test_switching_gemini_models_at_the_same_width_is_a_mismatch(tmp_path: Path):
+    import pytest
+
+    pytest.importorskip("google.genai")
+    from contextly.indexing.embeddings import GeminiEmbedder
+
+    old = Settings(gemini_api_key="test-key", chroma_path=tmp_path / "chroma", vector_store="chroma",
+                   collection_name="docs", embedding_model="text-embedding-004")
+    new = Settings(gemini_api_key="test-key", chroma_path=tmp_path / "chroma", vector_store="chroma",
+                   collection_name="docs", embedding_model="gemini-embedding-001")
+    first, second = GeminiEmbedder(old), GeminiEmbedder(new)
+    assert first.dim == second.dim and first.name != second.name
+    ChromaStore(old, first)
+    with pytest.raises(IndexMismatch):
+        ChromaStore(new, second)
