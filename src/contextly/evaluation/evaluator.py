@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 
+from contextly.config import Settings
 from contextly.domain import EvalReport, EvalSample
 from contextly.indexing.embeddings import Embedder
 from contextly.text import cosine, sentences, token_overlap
@@ -140,10 +141,16 @@ class LLMJudgeEvaluator:
 
 
 class RagasEvaluator:
-    """Optional Ragas-backed evaluation with a configured Ragas LLM."""
+    """Optional Ragas-backed evaluation judged by the configured Gemini chat model.
 
-    def __init__(self, embedder: Embedder) -> None:
+    Ragas defaults to OpenAI for both the judge and the embeddings, so both
+    are passed explicitly: Gemini through its OpenAI-compatible endpoint, and
+    this project's own embedder for answer relevancy.
+    """
+
+    def __init__(self, embedder: Embedder, settings: Settings | None = None) -> None:
         self.embedder = embedder
+        self.settings = settings
 
     def evaluate(self, sample: EvalSample) -> EvalReport:
         if not sample.ground_truth:
@@ -161,6 +168,9 @@ class RagasEvaluator:
             raise RuntimeError(
                 "Ragas evaluation requires the optional dependencies: uv sync --extra ragas"
             ) from exc
+        if self.settings is None or not self.settings.gemini_api_key:
+            raise RuntimeError("Ragas evaluation needs GEMINI_API_KEY for its judge model")
+        llm, embeddings = _ragas_models(self.settings, self.embedder)
 
         row = {
             "question": [sample.question],
@@ -171,7 +181,7 @@ class RagasEvaluator:
         row["ground_truth"] = [sample.ground_truth]
         metrics.append(context_recall)
         scores = (
-            evaluate(Dataset.from_dict(row), metrics=metrics, show_progress=False)
+            evaluate(Dataset.from_dict(row), metrics=metrics, llm=llm, embeddings=embeddings, show_progress=False)
             .to_pandas()
             .iloc[0]
             .to_dict()
@@ -194,6 +204,28 @@ class RagasEvaluator:
             composite=sum(parts) / len(parts),
             notes=["Scores from Ragas; retrieval hit rate is computed by this project."],
         )
+
+
+def _ragas_models(settings: Settings, embedder: Embedder) -> tuple[object, object]:
+    from langchain_core.embeddings import Embeddings
+    from langchain_openai import ChatOpenAI
+    from ragas.embeddings import LangchainEmbeddingsWrapper
+    from ragas.llms import LangchainLLMWrapper
+
+    class _ProjectEmbeddings(Embeddings):
+        def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            return embedder.embed_documents(texts)
+
+        def embed_query(self, text: str) -> list[float]:
+            return embedder.embed_query(text)
+
+    chat = ChatOpenAI(
+        model=settings.chat_model,
+        base_url=settings.gemini_base_url,
+        api_key=settings.gemini_api_key,
+        temperature=0,
+    )
+    return LangchainLLMWrapper(chat), LangchainEmbeddingsWrapper(_ProjectEmbeddings())
 
 
 def _hit_rate(sample: EvalSample) -> float | None:

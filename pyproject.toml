@@ -22,9 +22,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ragas = ["ragas>=0.2.15,<0.3"]
+ragas = ["ragas>=0.4.4,<0.5"]
 observability = ["langfuse>=4.7.0"]
-monitoring = ["ragas>=0.2.15,<0.3", "langfuse>=4.7.0"]
+monitoring = ["ragas>=0.4.4,<0.5", "langfuse>=4.7.0"]
 local = [
     "fastembed>=0.9.1",
 ]
@@ -74,5 +74,5 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
-module = ["ragas.*", "datasets.*", "langfuse.*", "chromadb.*", "pgvector.*", "fastembed.*", "docling.*"]
+module = ["ragas.*", "datasets.*", "langchain_core.*", "langchain_openai.*", "langfuse.*", "chromadb.*", "pgvector.*", "fastembed.*", "docling.*"]
 ignore_missing_imports = true

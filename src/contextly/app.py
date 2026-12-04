@@ -38,7 +38,7 @@ class ProductionRAG:
         self.generator = build_generator(self.settings)
         self.abstention = build_abstention(self.settings)
         self.evaluator = HeuristicEvaluator(self.embedder)
-        self.ragas_evaluator = RagasEvaluator(self.embedder)
+        self.ragas_evaluator = RagasEvaluator(self.embedder, self.settings)
         self.observer = QueryObserver(self.settings)
         self.chunker = build_chunker(self.settings.chunker, self.settings, self.embedder)
         self.rewriter = build_rewriter(self.settings)
