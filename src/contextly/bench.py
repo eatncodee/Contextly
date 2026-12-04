@@ -172,7 +172,7 @@ def score_item(rag: ProductionRAG, item: GoldenItem) -> ItemResult:
     result.retrieved = [_hit_record(chunk) for chunk in answer.chunks]
     result.cited_ids = [citation.chunk_id for citation in answer.citations]
     if item.answerable:
-        result.retrieval = metrics.retrieval_scores(answer.chunks, item.evidence)
+        result.retrieval = metrics.retrieval_scores(answer.chunks, item.evidence, k=rag.settings.top_k)
         by_id = {chunk.id: chunk for chunk in answer.chunks}
         cited = [by_id[cid] for cid in result.cited_ids if cid in by_id]
         if not result.refused:

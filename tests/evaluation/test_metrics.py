@@ -125,3 +125,12 @@ def test_a_split_nine_word_quote_credits_the_chunk_with_half_of_it():
     short = _chunk("s", " ".join(words[:4]), source="s.md")
     assert covers(half, evidence)
     assert not covers(short, evidence)
+
+
+def test_returning_fewer_chunks_than_k_does_not_raise_ndcg_or_precision():
+    second = Evidence("rs.md", "Deployments manage ReplicaSets and provide declarative updates to Pods along with features.")
+    filler = [_chunk(f"x{i}", "nothing relevant here at all") for i in range(4)]
+    full = retrieval_scores([_chunk("a", QUOTE), *filler], [EVIDENCE, second], k=5)
+    truncated = retrieval_scores([_chunk("a", QUOTE)], [EVIDENCE, second], k=5)
+    assert truncated["ndcg"] == full["ndcg"] < 1.0
+    assert truncated["precision"] == full["precision"] == 0.2

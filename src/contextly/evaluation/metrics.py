@@ -70,8 +70,13 @@ def relevance_matrix(chunks: Sequence[RetrievedChunk], evidence: Sequence[Eviden
     return [[covers(chunk, item) for item in evidence] for chunk in chunks]
 
 
-def retrieval_scores(chunks: Sequence[RetrievedChunk], evidence: Sequence[Evidence]) -> dict[str, float]:
-    """hit, recall, precision, MRR, and nDCG at k = len(chunks).
+def retrieval_scores(
+    chunks: Sequence[RetrievedChunk], evidence: Sequence[Evidence], k: int | None = None
+) -> dict[str, float]:
+    """hit, recall, precision, MRR, and nDCG at the nominal cutoff `k` (default: len(chunks)).
+
+    Pass the configured top_k: a pipeline that returns fewer chunks must not
+    shrink the ideal DCG or the precision denominator and so score higher.
 
     nDCG credits each evidence item once, at the first rank that covers it,
     against an ideal where each of the top min(k, len(evidence)) ranks holds
@@ -88,11 +93,12 @@ def retrieval_scores(chunks: Sequence[RetrievedChunk], evidence: Sequence[Eviden
     found = [rank > 0 for rank in first_rank]
     first = next((rank for rank, flag in enumerate(relevant, start=1) if flag), 0)
     dcg = sum(1.0 / math.log2(rank + 1) for rank in first_rank if rank)
-    ideal = sum(1.0 / math.log2(rank + 1) for rank in range(1, min(len(chunks), len(evidence)) + 1))
+    cutoff = max(k or 0, len(chunks))
+    ideal = sum(1.0 / math.log2(rank + 1) for rank in range(1, min(cutoff, len(evidence)) + 1))
     return {
         "hit": 1.0 if any(found) else 0.0,
         "recall": sum(found) / len(evidence),
-        "precision": (sum(relevant) / len(chunks)) if chunks else 0.0,
+        "precision": (sum(relevant) / cutoff) if cutoff else 0.0,
         "mrr": (1.0 / first) if first else 0.0,
         "ndcg": min(dcg / ideal, 1.0) if ideal else 0.0,
     }
