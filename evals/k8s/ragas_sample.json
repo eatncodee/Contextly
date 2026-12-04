@@ -1,0 +1,202 @@
+[
+  {
+    "id": "A-001",
+    "question": "Which control plane components does kubeadm run as static Pods?",
+    "ground_truth": "kubeadm runs kube-apiserver, kube-controller-manager, kube-scheduler, and etcd as static Pods on control plane nodes."
+  },
+  {
+    "id": "A-004",
+    "question": "What was the PodReadyToStartContainers condition called originally?",
+    "ground_truth": "During its early development it was named PodHasNetwork."
+  },
+  {
+    "id": "A-007",
+    "question": "Can I run Windows containers with Hyper-V isolation on Kubernetes?",
+    "ground_truth": "No. Kubernetes supports Windows containers with process isolation only; Hyper-V isolation is not supported."
+  },
+  {
+    "id": "A-010",
+    "question": "My pod is stuck in ImagePullBackOff. What's the longest Kubernetes will wait between pull retries?",
+    "ground_truth": "The back-off delay grows until it hits a compiled-in limit of 300 seconds (5 minutes)."
+  },
+  {
+    "id": "A-013",
+    "question": "If my preStop hook is still running when the termination grace period runs out, does the kubelet give it any extra time?",
+    "ground_truth": "Yes, the kubelet requests a small one-off grace period extension of 2 seconds."
+  },
+  {
+    "id": "A-016",
+    "question": "In which release did the TTL-after-finished controller for cleaning up Jobs go GA?",
+    "ground_truth": "It is stable as of Kubernetes v1.23."
+  },
+  {
+    "id": "A-019",
+    "question": "I ran kubectl delete on a mirror Pod for a static Pod. What happens?",
+    "ground_truth": "The kubelet does not remove the static Pod; it simply recreates the mirror Pod on the API server."
+  },
+  {
+    "id": "A-022",
+    "question": "I pushed a bad image to my StatefulSet and the rollout is stuck. I reverted the template but nothing changes. What else do I need to do?",
+    "ground_truth": "After reverting the template, you must also delete any Pods that the StatefulSet had already attempted to run with the bad configuration."
+  },
+  {
+    "id": "A-025",
+    "question": "Can I put liveness or readiness probes on an init container the way I can on a sidecar?",
+    "ground_truth": "No. Regular init containers do not support lifecycle, livenessProbe, readinessProbe, or startupProbe, whereas sidecar containers support all of them."
+  },
+  {
+    "id": "A-028",
+    "question": "What's the main thing a ReplicaSet supports that a ReplicationController doesn't?",
+    "ground_truth": "ReplicaSet is the next-generation ReplicationController and supports set-based label selectors."
+  },
+  {
+    "id": "A-031",
+    "question": "When a liveness probe fails on a container with a preStop hook, does the hook run, and which grace period applies if I set terminationGracePeriodSeconds on both the pod and the probe?",
+    "ground_truth": "Yes, PreStop is called before a container is terminated due to a liveness probe failure, and when both pod- and probe-level terminationGracePeriodSeconds are set the kubelet uses the probe-level value."
+  },
+  {
+    "id": "B-002",
+    "question": "What does gang scheduling do?",
+    "ground_truth": "Gang scheduling ensures that a group of Pods is scheduled on an all-or-nothing basis."
+  },
+  {
+    "id": "B-005",
+    "question": "Which field on the Node object lists the node's declared features?",
+    "ground_truth": "Declared features are listed in the `.status.declaredFeatures` field of the Node object."
+  },
+  {
+    "id": "B-008",
+    "question": "When the scheduler is choosing what to preempt for a pending PodGroup, which is spared first at equal priority: a standalone Pod or another PodGroup?",
+    "ground_truth": "The PodGroup is spared: at the same priority, PodGroups are considered more important than individual Pods, so the standalone Pod is the likelier victim."
+  },
+  {
+    "id": "B-011",
+    "question": "What range of values can the weight on a preferred node affinity rule take?",
+    "ground_truth": "Each preferredDuringSchedulingIgnoredDuringExecution term can have a weight between 1 and 100."
+  },
+  {
+    "id": "B-014",
+    "question": "In a very large cluster where I haven't tuned anything, what's the smallest share of nodes the scheduler will still score for each Pod?",
+    "ground_truth": "5%. The lower bound for the automatic value is 5%."
+  },
+  {
+    "id": "B-017",
+    "question": "From which release can I rely on immutable ConfigMaps as a GA feature?",
+    "ground_truth": "Immutable ConfigMaps (and Secrets) are stable since Kubernetes v1.21."
+  },
+  {
+    "id": "B-020",
+    "question": "A Permit plugin told the scheduler to wait on my Pod and nothing ever approved it. What happens?",
+    "ground_truth": "When the wait times out it becomes a deny: the Pod is returned to the scheduling queue and the Unreserve phase runs in the Reserve plugins."
+  },
+  {
+    "id": "B-023",
+    "question": "If I pass --kubeconfig to kubectl while KUBECONFIG is also set, which configuration is used?",
+    "ground_truth": "kubectl uses only the file given by --kubeconfig and does not merge it with the KUBECONFIG files."
+  },
+  {
+    "id": "B-026",
+    "question": "How do soft and hard eviction thresholds on the kubelet differ?",
+    "ground_truth": "A soft threshold must hold for an administrator-specified grace period before pods are evicted; a hard threshold has no grace period and the kubelet kills pods immediately without graceful termination."
+  },
+  {
+    "id": "B-029",
+    "question": "Will draining a node with kubectl drain honor my PodDisruptionBudget, and does the kubelet honor it when it evicts Pods because the node is low on memory?",
+    "ground_truth": "API-initiated evictions respect your configured PodDisruptionBudgets and terminationGracePeriodSeconds; the kubelet, when it evicts Pods under node pressure, does not respect your PodDisruptionBudget."
+  },
+  {
+    "id": "B-032",
+    "question": "When topology-aware scheduling scores candidate placements for a PodGroup with NodeResourcesFit, what kind of node usage does it favor?",
+    "ground_truth": "Placement scoring always uses the MostAllocated strategy, which favors nodes with higher resource allocation, i.e. it packs Pods to maximize utilization within the placement."
+  },
+  {
+    "id": "C-003",
+    "question": "If no NetworkPolicy selects a pod, what inbound traffic is allowed to reach it?",
+    "ground_truth": "All of it. By default a pod is non-isolated for ingress, so all inbound connections are allowed."
+  },
+  {
+    "id": "C-006",
+    "question": "With DRA, which RBAC subresource must a component be granted to write a ResourceClaim's allocation and reservedFor status fields?",
+    "ground_truth": "resourceclaims/binding, which is required to modify status.allocation and status.reservedFor."
+  },
+  {
+    "id": "C-009",
+    "question": "How many endpoints does the control plane put in one EndpointSlice by default, and how high can that be raised?",
+    "ground_truth": "No more than 100 endpoints per slice by default; this can be changed with the kube-controller-manager --max-endpoints-per-slice flag up to a maximum of 1000."
+  },
+  {
+    "id": "C-012",
+    "question": "Our Service CIDR is a /24. How many addresses at the start of the range are set aside as the band for manually chosen ClusterIPs?",
+    "ground_truth": "16. The band offset is min(max(16, 256/16), 256) = 16."
+  },
+  {
+    "id": "C-015",
+    "question": "Since which Kubernetes version is Pod Security Admission stable?",
+    "ground_truth": "Pod Security Admission is stable since Kubernetes v1.25."
+  },
+  {
+    "id": "C-018",
+    "question": "In which Kubernetes version were the kubelet's cni-bin-dir and network-plugin flags removed?",
+    "ground_truth": "Kubernetes 1.24, with management of the CNI no longer in scope for the kubelet."
+  },
+  {
+    "id": "C-021",
+    "question": "What is a device plugin expected to do when the kubelet restarts?",
+    "ground_truth": "Detect kubelet restarts and re-register itself with the new kubelet instance; a new kubelet instance deletes all existing Unix sockets under /var/lib/kubelet/device-plugins when it starts."
+  },
+  {
+    "id": "C-024",
+    "question": "If a static Pod fails admission control, does it still run on the node?",
+    "ground_truth": "Yes. The kubelet won't register the Pod with the API server, but the Pod still runs on the node."
+  },
+  {
+    "id": "C-027",
+    "question": "When does the Kubernetes API server answer with 401 and when with 403?",
+    "ground_truth": "401 is returned when the request cannot be authenticated; 403 is returned when the request is authenticated but every configured authorization module denies it."
+  },
+  {
+    "id": "C-030",
+    "question": "A monitoring tool wants only 'get' on nodes/proxy. Is that a safe read-only grant, and would its kubelet calls be caught by audit logging?",
+    "ground_truth": "No. That access bypasses audit logging and admission control; avoid granting the nodes/proxy catch-all permission, even with just the get verb."
+  },
+  {
+    "id": "D-001",
+    "question": "What does the kube-scheduler do?",
+    "ground_truth": "It looks for Pods that are not yet bound to a node and assigns each one to a suitable node."
+  },
+  {
+    "id": "D-004",
+    "question": "What is dynamic volume provisioning in Kubernetes?",
+    "ground_truth": "Dynamic volume provisioning allows storage volumes to be created on demand."
+  },
+  {
+    "id": "D-007",
+    "question": "If my CSI driver reports a volume as Inaccessible, will Kubernetes automatically reschedule the Pod or fail over the volume?",
+    "ground_truth": "No. Kubernetes only surfaces these health reports; it does not act on them."
+  },
+  {
+    "id": "D-010",
+    "question": "How much annotation data can I put on a single object?",
+    "ground_truth": "The total size of all annotations on one object, keys and values combined, must not exceed 256 KiB."
+  },
+  {
+    "id": "D-013",
+    "question": "How long is a projected service account token valid by default, and what is the shortest lifetime I can request?",
+    "ground_truth": "It defaults to 1 hour and must be at least 10 minutes (600 seconds)."
+  },
+  {
+    "id": "D-016",
+    "question": "Since which Kubernetes version is storage capacity tracking stable?",
+    "ground_truth": "Storage capacity tracking has been stable since Kubernetes v1.24."
+  },
+  {
+    "id": "D-019",
+    "question": "Is contextual logging in Kubernetes components still alpha?",
+    "ground_truth": "No. Contextual logging is beta as of Kubernetes v1.30."
+  },
+  {
+    "id": "D-022",
+    "question": "Two of our StorageClasses are accidentally both marked as default. Which one does a new PVC without storageClassName get?",
+    "ground_truth": "Kubernetes uses the most recently created default StorageClass."
+  }
+]
