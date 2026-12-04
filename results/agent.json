@@ -1,0 +1,68 @@
+{
+  "profile": "production",
+  "summary": {
+    "compound": {
+      "tasks": 20,
+      "task_success": 0.55,
+      "evidence_recall": 0.75,
+      "decline_accuracy": 1.0,
+      "hallucination_rate": 0.0,
+      "avg_steps": 2.0,
+      "latency_p50_ms": 3181.7345
+    },
+    "mixed": {
+      "tasks": 8,
+      "task_success": 0.25,
+      "evidence_recall": 0.75,
+      "decline_accuracy": 0.25,
+      "hallucination_rate": 0.75,
+      "avg_steps": 2.0,
+      "latency_p50_ms": 3168.8006
+    },
+    "follow-up (memory)": {
+      "tasks": 11,
+      "task_success": 0.4545,
+      "evidence_recall": 0.4545,
+      "decline_accuracy": 1.0,
+      "hallucination_rate": 0.0,
+      "avg_steps": 2.0,
+      "latency_p50_ms": 2904.8498
+    },
+    "follow-up (no memory)": {
+      "tasks": 11,
+      "task_success": 0.2727,
+      "evidence_recall": 0.2727,
+      "decline_accuracy": 1.0,
+      "hallucination_rate": 0.0,
+      "avg_steps": 2.0,
+      "latency_p50_ms": 2803.5122
+    },
+    "follow-up-decline (memory)": {
+      "tasks": 3,
+      "task_success": 0.3333,
+      "evidence_recall": 1.0,
+      "decline_accuracy": 0.3333,
+      "hallucination_rate": 0.6667,
+      "avg_steps": 2.0,
+      "latency_p50_ms": 2982.5867
+    },
+    "follow-up-decline (no memory)": {
+      "tasks": 3,
+      "task_success": 0.6667,
+      "evidence_recall": 1.0,
+      "decline_accuracy": 0.6667,
+      "hallucination_rate": 0.3333,
+      "avg_steps": 2.0,
+      "latency_p50_ms": 2794.4015
+    },
+    "all (memory on)": {
+      "tasks": 42,
+      "task_success": 0.4524,
+      "evidence_recall": 0.6905,
+      "decline_accuracy": 0.8095,
+      "hallucination_rate": 0.1905,
+      "avg_steps": 2.0,
+      "latency_p50_ms": 2982.5867
+    }
+  }
+}

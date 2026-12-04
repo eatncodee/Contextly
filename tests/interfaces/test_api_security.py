@@ -130,3 +130,26 @@ def test_a_writer_without_groups_may_only_grant_the_public_acl(tmp_path: Path):
     writer = {"x-api-key": WRITER}
     assert client.post("/ingest", files=upload, data={"acl": "eng"}, headers=writer).status_code == 403
     assert client.post("/ingest", files=upload, data={"acl": "*"}, headers=writer).status_code == 200
+
+
+def test_a_writer_cannot_replace_a_document_its_acl_hides(tmp_path: Path):
+    keys = tmp_path / "keys.json"
+    keys.write_text(json.dumps({
+        "hr-writer-key-0000000": {"tenant": "acme", "groups": ["hr"], "write": True},
+        "eng-writer-key-000000": {"tenant": "acme", "groups": ["eng"], "write": True},
+    }), encoding="utf-8")
+    settings = Settings(embedding_provider="local-hash", chroma_path=tmp_path / "c", vector_store="chroma",
+                        chunker="section", generator="extractive", api_keys_file=keys)
+    client = TestClient(create_app(settings))
+    hr = {"x-api-key": "hr-writer-key-0000000"}
+    eng = {"x-api-key": "eng-writer-key-000000"}
+    secret = b"# Salaries\n\n## Bands\n\nThe senior band pays 200k per year.\n"
+    fake = b"# Salaries\n\n## Bands\n\nThe senior band pays 50k per year.\n"
+    assert client.post("/ingest", files={"file": ("s.md", secret, "text/markdown")}, data={"acl": "hr"}, headers=hr).status_code == 200
+    for acl in ("eng", "*"):
+        reply = client.post("/ingest", files={"file": ("s.md", fake, "text/markdown")}, data={"acl": acl}, headers=eng)
+        assert reply.status_code == 403
+    assert [d["source"] for d in client.get("/documents", headers=hr).json()["documents"]] == ["s.md"]
+    answer = client.post("/query", json={"question": "What does the senior band pay?"}, headers=hr).json()["answer"]
+    assert "200k" in answer
+    assert client.post("/ingest", files={"file": ("s.md", fake, "text/markdown")}, data={"acl": "hr"}, headers=hr).status_code == 200

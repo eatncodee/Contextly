@@ -13,7 +13,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any, Protocol
 
-from contextly.config import Settings
+from contextly.config import DEFAULT_GEMINI_MODEL, Settings
 from contextly.registry import Registry
 from contextly.text import tokenize
 
@@ -67,6 +67,11 @@ class GeminiEmbedder:
         from google import genai
         from google.genai import types
 
+        # The index compares embedder names, so the name must change with the
+        # model. The default model keeps the bare name that indexes built
+        # before this rule recorded, so they still open.
+        if settings.embedding_model != DEFAULT_GEMINI_MODEL:
+            self.name = f"gemini/{settings.embedding_model}"
         self.dim = settings.embedding_dim_gemini
         self._model = settings.embedding_model
         self.model_name = settings.embedding_model

@@ -28,6 +28,8 @@ def _env_int(name: str, default: int) -> int:
     return int(raw)
 
 
+DEFAULT_GEMINI_MODEL = "models/gemini-embedding-001"
+
 @dataclass(frozen=True)
 class Settings:
     """Configuration shared by the index, the retriever, and the generator.
@@ -38,7 +40,7 @@ class Settings:
 
     gemini_api_key: str | None = None
     embedding_provider: str = "auto"
-    embedding_model: str = "models/gemini-embedding-001"
+    embedding_model: str = DEFAULT_GEMINI_MODEL
     embedding_dim_gemini: int = 768
     chat_model: str = "gemini-2.5-flash"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -108,7 +110,7 @@ class Settings:
         return cls(
             gemini_api_key=key,
             embedding_provider=provider,
-            embedding_model=os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001"),
+            embedding_model=os.getenv("EMBEDDING_MODEL", DEFAULT_GEMINI_MODEL),
             chat_model=os.getenv("CHAT_MODEL", "gemini-2.5-flash"),
             chroma_path=Path(os.getenv("CHROMA_PATH", "./chroma_db")),
             database_url=_env_text("DATABASE_URL") or _env_text("PGVECTOR_URL"),

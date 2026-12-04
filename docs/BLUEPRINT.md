@@ -250,7 +250,9 @@ ingest the same file name without overwriting each other.
   be Gemini.
 - `auto`: Gemini when `GEMINI_API_KEY` or `key` is set, otherwise local-hash.
 
-A collection records `embedding_provider` and `embedding_dim`. Opening it with
+A collection records `embedding_provider` and `embedding_dim`. A Gemini
+embedder on a non-default model is named `gemini/<model>`, so a model
+switch at the same width is also a mismatch. Opening it with
 a different provider or width raises, because mixing those vectors would make
 ANN search meaningless.
 

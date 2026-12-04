@@ -744,68 +744,6 @@
     "profile_hash": "3894304a2fb9"
   },
   {
-    "profile": "12-parent-child",
-    "metrics": {
-      "hit@k": 0.9375,
-      "recall@k": 0.9023,
-      "precision@k": 0.3431,
-      "mrr@k": 0.862,
-      "ndcg@k": 0.8642,
-      "citation_support": 0.4909,
-      "answered_citation_support": 0.5464,
-      "citation_recall": 0.6836,
-      "answered_citation_recall": 0.7609,
-      "citation_validity": 1.0,
-      "answer_f1": 0.207,
-      "answered_f1": 0.2304,
-      "faithfulness": 1.0,
-      "false_refusal_rate": 0.1016,
-      "refusal_accuracy": 0.4062,
-      "refusal_accuracy_out_of_scope": 0.75,
-      "refusal_accuracy_near_miss": 0.0625,
-      "error_rate": 0.0,
-      "latency_p50_ms": 1356.0776,
-      "latency_p95_ms": 2015.9016,
-      "quality": 0.5737
-    },
-    "failures": {
-      "retrieval_miss": 8,
-      "false_refusal": 13,
-      "hallucinated_answer": 19,
-      "unsupported_citation": 74,
-      "error": 0
-    },
-    "pipeline": {
-      "profile": "12-parent-child",
-      "embedder": "fastembed/BAAI/bge-small-en-v1.5",
-      "chunker": "parent-child",
-      "retriever": "hybrid",
-      "query_rewrite": "off",
-      "reranker": "cross-encoder",
-      "generator": "extractive",
-      "abstention": "none"
-    },
-    "index": {
-      "embedding_provider": "fastembed",
-      "embedding_model": "models/gemini-embedding-001",
-      "chunker": "parent-child",
-      "chunk_size": 800,
-      "chunk_overlap": 120,
-      "parent_chunk_size": 2000,
-      "child_chunk_size": 400,
-      "child_chunk_overlap": 50,
-      "semantic_breakpoint_percentile": 80,
-      "agentic_propositions": "sentences"
-    },
-    "chunks": 4872,
-    "ingest_seconds": 377.59,
-    "dataset": "evals/k8s/golden.jsonl",
-    "dataset_fingerprint": "e5bf0b1cd7e1",
-    "commit": "ab403a0",
-    "recorded_at": "2026-11-28T15:55:32+00:00",
-    "profile_hash": "27e5f4dc58fb"
-  },
-  {
     "profile": "13-section-small",
     "metrics": {
       "hit@k": 0.9062,
@@ -866,5 +804,73 @@
     "commit": "ab403a0",
     "recorded_at": "2026-11-28T17:23:00+00:00",
     "profile_hash": "1fbd49931d15"
+  },
+  {
+    "profile": "12-parent-child",
+    "metrics": {
+      "hit@k": 0.9375,
+      "recall@k": 0.9023,
+      "precision@k": 0.2016,
+      "mrr@k": 0.862,
+      "ndcg@k": 0.8642,
+      "candidate_recall": 0.9805,
+      "citation_support": 0.4909,
+      "answered_citation_support": 0.5464,
+      "citation_recall": 0.6836,
+      "answered_citation_recall": 0.7609,
+      "citation_validity": 1.0,
+      "answer_f1": 0.207,
+      "answered_f1": 0.2304,
+      "faithfulness": 1.0,
+      "false_refusal_rate": 0.1016,
+      "refusal_accuracy": 0.4062,
+      "refusal_accuracy_out_of_scope": 0.75,
+      "refusal_accuracy_near_miss": 0.0625,
+      "error_rate": 0.0,
+      "latency_p50_ms": 1493.4397,
+      "latency_p95_ms": 1985.6112,
+      "quality": 0.5737
+    },
+    "failures": {
+      "retrieval_miss": 8,
+      "false_refusal": 13,
+      "hallucinated_answer": 19,
+      "unsupported_citation": 74,
+      "error": 0,
+      "stage:retrieval": 1,
+      "stage:rerank": 15,
+      "stage:refused": 10,
+      "stage:unsupported": 16,
+      "stage:hallucinated": 19
+    },
+    "pipeline": {
+      "profile": "12-parent-child",
+      "embedder": "fastembed/BAAI/bge-small-en-v1.5",
+      "chunker": "parent-child",
+      "retriever": "hybrid",
+      "query_rewrite": "off",
+      "reranker": "cross-encoder",
+      "generator": "extractive",
+      "abstention": "none"
+    },
+    "index": {
+      "embedding_provider": "fastembed",
+      "embedding_model": "models/gemini-embedding-001",
+      "chunker": "parent-child",
+      "chunk_size": 800,
+      "chunk_overlap": 120,
+      "parent_chunk_size": 2000,
+      "child_chunk_size": 400,
+      "child_chunk_overlap": 50,
+      "semantic_breakpoint_percentile": 80,
+      "agentic_propositions": "sentences"
+    },
+    "chunks": 4872,
+    "ingest_seconds": 13.44,
+    "dataset": "evals/k8s/golden.jsonl",
+    "dataset_fingerprint": "e5bf0b1cd7e1",
+    "commit": "097ac88",
+    "recorded_at": "2026-12-04T14:33:32+00:00",
+    "profile_hash": "27e5f4dc58fb"
   }
 ]
