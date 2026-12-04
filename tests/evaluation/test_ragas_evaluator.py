@@ -92,3 +92,8 @@ def test_ragas_evaluator_refuses_to_fall_back_to_openai_without_a_gemini_key(mon
     sample = EvalSample(question="q", answer="a", contexts=["c"], ground_truth="g")
     with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
         RagasEvaluator(embedder=None, settings=Settings(gemini_api_key=None)).evaluate(sample)
+
+
+def test_a_metric_ragas_failed_to_compute_is_an_error_not_a_perfect_score():
+    with pytest.raises(ValueError, match="failed"):
+        evaluator_module._score({"faithfulness": float("nan")}, "faithfulness")

@@ -10,6 +10,7 @@ ground-truth answer is covered by those chunks.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from contextly.config import Settings
@@ -206,6 +207,7 @@ class RagasEvaluator:
 
 
 def _ragas_models(settings: Settings, embedder: Embedder) -> tuple[Any, Any]:
+    import httpx
     from langchain_core.embeddings import Embeddings
     from langchain_openai import ChatOpenAI
     from pydantic import SecretStr
@@ -219,7 +221,11 @@ def _ragas_models(settings: Settings, embedder: Embedder) -> tuple[Any, Any]:
         def embed_query(self, text: str) -> list[float]:
             return embedder.embed_query(text)
 
+    # langchain_openai caches one async HTTP client per process, bound to the
+    # first event loop; ragas runs each evaluate() in a new loop, so a cached
+    # client fails with "Event loop is closed". Give each judge its own.
     chat = ChatOpenAI(
+        http_async_client=httpx.AsyncClient(timeout=120),
         model=settings.chat_model,
         base_url=settings.gemini_base_url,
         api_key=SecretStr(settings.gemini_api_key or ""),
@@ -253,4 +259,8 @@ def _score(scores: dict, key: str) -> float:
     value = scores.get(key)
     if value is None:
         raise ValueError(f"Ragas did not return the required {key} score")
-    return max(0.0, min(1.0, float(value)))
+    number = float(value)
+    # Ragas reports a failed metric as NaN; clamping NaN with min/max yields 1.0.
+    if math.isnan(number):
+        raise ValueError(f"Ragas failed to compute {key}")
+    return max(0.0, min(1.0, number))
