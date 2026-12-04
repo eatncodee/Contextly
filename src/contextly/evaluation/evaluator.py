@@ -10,6 +10,7 @@ ground-truth answer is covered by those chunks.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from contextly.config import Settings
 from contextly.domain import EvalReport, EvalSample
@@ -180,12 +181,10 @@ class RagasEvaluator:
         metrics = [faithfulness, answer_relevancy, context_precision]
         row["ground_truth"] = [sample.ground_truth]
         metrics.append(context_recall)
-        scores = (
-            evaluate(Dataset.from_dict(row), metrics=metrics, llm=llm, embeddings=embeddings, show_progress=False)
-            .to_pandas()
-            .iloc[0]
-            .to_dict()
+        result: Any = evaluate(
+            Dataset.from_dict(row), metrics=metrics, llm=llm, embeddings=embeddings, show_progress=False
         )
+        scores = result.to_pandas().iloc[0].to_dict()
         faith = _score(scores, "faithfulness")
         relevance = _score(scores, "answer_relevancy")
         precision = _score(scores, "context_precision")
@@ -206,9 +205,10 @@ class RagasEvaluator:
         )
 
 
-def _ragas_models(settings: Settings, embedder: Embedder) -> tuple[object, object]:
+def _ragas_models(settings: Settings, embedder: Embedder) -> tuple[Any, Any]:
     from langchain_core.embeddings import Embeddings
     from langchain_openai import ChatOpenAI
+    from pydantic import SecretStr
     from ragas.embeddings import LangchainEmbeddingsWrapper
     from ragas.llms import LangchainLLMWrapper
 
@@ -222,7 +222,7 @@ def _ragas_models(settings: Settings, embedder: Embedder) -> tuple[object, objec
     chat = ChatOpenAI(
         model=settings.chat_model,
         base_url=settings.gemini_base_url,
-        api_key=settings.gemini_api_key,
+        api_key=SecretStr(settings.gemini_api_key or ""),
         temperature=0,
     )
     return LangchainLLMWrapper(chat), LangchainEmbeddingsWrapper(_ProjectEmbeddings())
