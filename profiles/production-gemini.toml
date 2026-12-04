@@ -1,0 +1,15 @@
+name = "production-gemini"
+description = "The production profile with Gemini-written answers (answer@v2, citation guard, extractive fallback) instead of the extractive generator."
+
+embedding_provider = "fastembed"
+chunker = "parent-child"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "hybrid"
+reranker = "cross-encoder"
+query_rewrite = "off"
+candidate_k = 40
+top_k = 5
+generator = "gemini"
+abstention = "threshold"
+abstain_threshold = 0.725

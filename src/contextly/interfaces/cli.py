@@ -316,13 +316,17 @@ def main(argv: list[str] | None = None) -> None:
                 file_type=row.get("file_type"),
             )
             result = rag.query(row["question"], filters=filters)
-            scores = rag.evaluate_result(
-                result,
-                ground_truth=row.get("ground_truth"),
-                relevant_section=row.get("relevant_section"),
-                relevant_chunk_ids=row.get("relevant_chunk_ids"),
-                evaluator=args.evaluator,
-            )
+            try:
+                scores = rag.evaluate_result(
+                    result,
+                    ground_truth=row.get("ground_truth"),
+                    relevant_section=row.get("relevant_section"),
+                    relevant_chunk_ids=row.get("relevant_chunk_ids"),
+                    evaluator=args.evaluator,
+                )
+            except ValueError as exc:
+                reports.append({"question": row["question"], "answer": result.answer, "error": str(exc)})
+                continue
             reports.append(
                 {
                     "question": row["question"],

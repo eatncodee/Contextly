@@ -60,6 +60,7 @@ class ItemResult:
     latency_ms: float = 0.0
     retrieved: list[dict[str, object]] = field(default_factory=list)
     cited_ids: list[str] = field(default_factory=list)
+    guard: str = ""
     error: str | None = None
 
 
@@ -171,6 +172,7 @@ def score_item(rag: ProductionRAG, item: GoldenItem) -> ItemResult:
     result.refused = declines(answer.answer)
     result.retrieved = [_hit_record(chunk) for chunk in answer.chunks]
     result.cited_ids = [citation.chunk_id for citation in answer.citations]
+    result.guard = str(answer.pipeline.get("guard", ""))
     if item.answerable:
         result.retrieval = metrics.retrieval_scores(answer.chunks, item.evidence, k=rag.settings.top_k)
         by_id = {chunk.id: chunk for chunk in answer.chunks}

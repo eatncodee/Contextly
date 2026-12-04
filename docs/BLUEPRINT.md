@@ -453,9 +453,12 @@ and `compare`, or with the HTTP `/evaluate` request's `evaluator` field.
 Install it with `uv sync --extra ragas`. It uses Ragas
 faithfulness, answer relevancy, context precision, and context recall. Ragas
 mode requires a `ground_truth` for every sample so precision and recall are
-both measured. Configure the evaluator model using the Ragas/OpenAI-compatible
-environment supported by that installed Ragas version. The heuristic
-evaluator remains offline and needs no API key.
+both measured. The judge is the configured Gemini chat model through its
+OpenAI-compatible endpoint, and answer relevancy uses this project's own
+embedder; without `GEMINI_API_KEY` Ragas mode raises rather than falling back
+to OpenAI. A metric Ragas fails to compute (NaN) is reported as an error for
+that question, never as a score. The heuristic evaluator remains offline and
+needs no API key.
 
 Langfuse tracing is optional: install
 `uv sync --extra observability` and set `LANGFUSE_PUBLIC_KEY`,
@@ -493,7 +496,9 @@ Metrics never use the pipeline's own embedder, so profiles are comparable.
 Results upsert `results/ledger.json` (with commit and dataset fingerprint)
 and `results/RESULTS.md`. Per-item details and failure lists
 (`retrieval_miss`, `false_refusal`, `hallucinated_answer`,
-`unsupported_citation`) go to `results/runs/`.
+`unsupported_citation`) go to `results/runs/`. Each item also records the
+generation `guard` outcome (`ok`, `retried`, `fallback`, `degraded:<error>`,
+or `abstained:<policy>`).
 
 `contextly gate` runs `profiles/ci.toml` and compares it with
 `results/baseline.json`. Higher-is-better metrics may not drop, and

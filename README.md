@@ -14,11 +14,12 @@ the numbers fails CI.
 - **Production concerns built in.** Tenant isolation in the vector store
   filter, API keys, rate limits, per-request token and cost budgets, retries
   with jitter, a circuit breaker, TTL sandboxes for eval runs, structured
-  query audit logs (`QUERY_LOG_PATH`), and a regression gate in CI.
+  query audit logs (`QUERY_LOG_PATH`) with optional Langfuse traces, and a
+  regression gate in CI.
 - **Autopilot.** It says *where* each question is lost (retrieval, rerank,
   refusal, citation), can search 162 pipeline configurations with
   successive halving on a dev split and report the winner on held-out
-  questions, and mines production query logs into a review queue that grows
+  questions (built and tested; a full run is still to be recorded), and mines production query logs into a review queue that grows
   the golden set.
 - **Agent with memory.** A LangGraph research agent that splits compound
   questions, resolves follow-ups from durable SQLite memory, and declines the
@@ -27,14 +28,33 @@ the numbers fails CI.
 
 ## Results
 
-Measured on `evals/k8s` (160 questions, top-5, offline extractive generator
-so numbers are reproducible without an API key). Each row changes one thing
-from the row above. Full table: [`results/RESULTS.md`](results/RESULTS.md).
+Measured on `evals/k8s` (160 questions, 32 unanswerable, top-5). The ladder
+rows (`01`–`14`) use the offline extractive generator, so they reproduce
+without an API key; each changes one thing from the previous-numbered row
+(the table is sorted by quality).
+`production` is the best ladder stack plus a score threshold for refusing;
+`production-gemini` is the same stack with Gemini (`gemini-2.5-flash`)
+writing the answers through the citation guard. Full table:
+[`results/RESULTS.md`](results/RESULTS.md).
+
+**With Gemini writing answers, quality goes from 0.608 to 0.821.** All 32
+unanswerable questions are declined (near-misses included) at a 7.8%
+false-refusal rate, citation support rises from 0.48 to 0.81, and answer F1
+from 0.20 to 0.54. Of 160 replies, 127 were accepted on the first try (cited
+answers, or the model's own refusal), 7 after one citation re-ask, 1 fell
+back to quoting, 1 degraded after retries, and 24 were refused by the score
+threshold before generation (per-item `guard` in the run file).
+
+| Cited answer | Refusal |
+| --- | --- |
+| ![A cited answer](docs/images/chat-cited-answer.png) | ![The refusal sentence](docs/images/chat-refusal.png) |
 
 <!-- RESULTS:START -->
 
 | Profile | Pipeline | Chunks | Quality | Hit@5 | Recall@5 | MRR | nDCG@5 | Cite support | Answer F1 | Refusal acc | Near-miss refusal | False refusal | Errors | p50 ms |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `production-gemini` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · gemini | 4872 | 0.821 | 0.938 | 0.902 | 0.862 | 0.864 | 0.807 | 0.535 | 1.000 | 1.000 | 0.078 | 0.000 | 4143 |
+| `production` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · extractive | 4872 | 0.608 | 0.938 | 0.902 | 0.862 | 0.864 | 0.479 | 0.201 | 0.594 | 0.188 | 0.133 | 0.000 | 1397 |
 | `12-parent-child` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · extractive | 4872 | 0.574 | 0.938 | 0.902 | 0.862 | 0.864 | 0.491 | 0.207 | 0.406 | 0.062 | 0.102 | 0.000 | 1493 |
 | `10-recursive` | fastembed/BAAI/bge-small-en-v1.5 · recursive · hybrid · cross-encoder · extractive | 2587 | 0.553 | 0.922 | 0.898 | 0.800 | 0.817 | 0.392 | 0.205 | 0.469 | 0.188 | 0.148 | 0.000 | 4180 |
 | `09-cross-encoder-k40` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · cross-encoder · extractive | 3011 | 0.551 | 0.914 | 0.894 | 0.812 | 0.828 | 0.365 | 0.213 | 0.469 | 0.188 | 0.133 | 0.000 | 2220 |
@@ -88,7 +108,7 @@ candidate_k = 40
 ## Quick start
 
 ```bash
-uv sync --extra local --extra agent
+uv sync --extra local --extra agent                            # add --extra monitoring for RAGAS + Langfuse
 uv run contextly golden-check                                  # verify the eval set
 uv run contextly --profile profiles/production.toml ingest evals/k8s/corpus
 uv run contextly --profile profiles/production.toml query "What does a DaemonSet guarantee?"
@@ -100,8 +120,13 @@ uv run contextly mine-logs $QUERY_LOG_PATH                     # production gaps
 uv run contextly serve                                         # HTTP API + chat page on :8000
 ```
 
-Set `GEMINI_API_KEY` for model-written answers; everything else runs offline.
-`docker compose up` runs the API against Postgres + pgvector.
+Model-written answers: copy `.env.example` to `.env`, set `GEMINI_API_KEY`,
+and use `--profile profiles/production-gemini.toml`. Set `LANGFUSE_PUBLIC_KEY`
+and `LANGFUSE_SECRET_KEY` to export a trace per query. Everything else runs
+offline. `docker compose up` runs the API against Postgres + pgvector.
+
+After syncing extras, run commands with `uv run --no-sync`; a plain `uv run`
+re-syncs and drops the extras.
 
 ## Engineering notes
 
@@ -112,18 +137,31 @@ Set `GEMINI_API_KEY` for model-written answers; everything else runs offline.
   The original generator stamped the top chunk's label on uncited model
   sentences, giving hallucinations real-looking sources. Now: verify,
   re-ask once, fall back to quoting.
-- **Abstention is calibrated, not guessed, and it is the weak spot.**
+- **Refusal needs the model; a score threshold alone is not enough.**
   `contextly calibrate` replays a recorded run at every score threshold and
-  picks the best balance on a dev split. The threshold it picks does not hold
-  up on the held-out split (refusal accuracy 0.33,
-  [`results/calibration.json`](results/calibration.json)), so a rerank score
-  alone is not enough to detect unanswerable questions.
+  picks the best balance on a dev split. That threshold does not hold up on
+  the held-out split (refusal accuracy 0.33,
+  [`results/calibration.json`](results/calibration.json)). Offline, the
+  extractive generator refuses 59% of unanswerable questions; with Gemini
+  reading the context behind the same threshold, it refuses all 32.
 - **Failures degrade, they do not crash.** Over-budget requests never reach
   the model; transient errors retry with jitter; a tripped breaker fails fast;
   every path ends in a cited extractive answer or the refusal.
 - **Isolation lives in the index.** Tenant and ACL predicates run in the
   Chroma `where` / Postgres `WHERE` before the ANN probe, and the server
   overwrites any tenant a caller sends.
+
+## Status and known limits
+
+- Offline, the extractive generator refuses only 59% of unanswerable
+  questions; Gemini closes that gap (see Results).
+- The section chunker parses `#` comment lines inside fenced code blocks as
+  headings, so some citation paths read like `* * * * *`. Fix and re-bench
+  are queued.
+- The agent eval and RAGAS scores with Gemini, and a full optimizer run, are
+  not recorded yet.
+
+Open work, with exact commands: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 Design record: [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) · Roadmap:
 [`docs/VISION.md`](docs/VISION.md) · Incidents: [`docs/incidents/`](docs/incidents/)

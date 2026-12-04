@@ -5,22 +5,111 @@ Updated 2026-12-04. Start here, then `docs/VISION.md` (roadmap) and
 
 ## 1. Where the code is
 
-Everything is on `main`. The user has authorized creating
-and merging PRs on this project without asking; never force-push or delete
-branches without asking. Merge with `gh pr merge N --merge`.
+Everything is on `main` (PRs #9–#17 merged). The user has authorized
+creating and merging PRs on this project without asking; never force-push or
+delete branches without asking. Merge with `gh pr merge N --merge`.
+
+Setup for the work below:
+
+```bash
+uv sync --extra local --extra agent --extra monitoring
+cp .env.example .env      # then set GEMINI_API_KEY (+ LANGFUSE_* keys); leave DATABASE_URL blank
+```
+
+Always run `uv run --no-sync ...` (plain `uv run` drops the extras). Do not
+edit `src/` in a checkout while a bench runs (modules load lazily). Do not
+`pkill -f <pattern>` from a shell whose own command line contains the
+pattern: it kills the calling shell.
+
+**Gemini quota.** The key is on the free tier: 500 requests per day per
+project, reset daily (Pacific midnight). On 2026-12-04 the Gemini bench
+(about 300 calls) plus a partial agent run used it up. One full item below
+needs roughly: agent eval 150–250 calls, RAGAS 40 questions 300–400 calls.
+Run one per day on the free tier, or turn on billing for the key's project.
+A run that hits the quota still "finishes" but its Gemini calls degrade to
+the extractive path, so check the log for `RESOURCE_EXHAUSTED` and discard
+the result if it appears.
 
 ## 2. Open work, in order
 
-1. **Unanswerable detection** is the weakest stage: the best stack refuses
-   41% of unanswerable questions (6% of near-misses), and a dev-chosen
-   rerank threshold reaches only 0.33 on held-out (`results/calibration.json`).
-2. **Agent mixed tasks** answer the unanswerable part 75% of the time
-   (`results/agent.json`).
-3. **Optimizer** (`contextly optimize`) is built and tested but has never
-   run on the full set; no `results/optimize.json` exists.
-4. **LLM generation** is not benchmarked (needs `GEMINI_API_KEY`).
-5. Lower-severity review notes not yet fixed: `gate` does not check that the
-   baseline's profile matches the profile being run.
+### A. Gemini measurements (labor; needs quota)
+
+1. **Agent eval with Gemini** (planner and generator):
+   ```bash
+   uv run --no-sync contextly --profile profiles/production-gemini.toml agent-eval \
+     --out results/agent-gemini.json 2>&1 | tee /tmp/agent-gemini.log
+   grep -c RESOURCE_EXHAUSTED /tmp/agent-gemini.log   # must be 0
+   ```
+   Compare with `results/agent.json` (offline: success 0.45, mixed 0.25,
+   memory lifts follow-ups 0.27 → 0.45). Add the row to the README agent
+   bullet and `docs/RESUME.md`.
+2. **RAGAS on 40 golden questions** (`evals/k8s/ragas_sample.json`, made by
+   `scripts/golden_to_eval_set.py`):
+   ```bash
+   export CHROMA_PATH=/tmp/ragas-chroma COLLECTION_NAME=ragas_k8s
+   uv run --no-sync contextly --profile profiles/production-gemini.toml ingest evals/k8s/corpus
+   uv run --no-sync contextly --profile profiles/production-gemini.toml eval \
+     evals/k8s/ragas_sample.json --evaluator ragas > results/ragas.json 2> /tmp/ragas.err
+   ```
+   About 35 s per question. Output is printed only at the end. Rows with an
+   `error` key are metrics Ragas failed to compute (never counted as 1.0).
+   Report mean faithfulness, answer relevance, context precision, and
+   context recall over scored rows, plus the error count, in README and
+   RESUME. A 3-question check scored faithfulness 1.0 on all three.
+3. **Langfuse screenshot** for the README: open the project at
+   https://cloud.langfuse.com, run a few queries with the
+   `production-gemini` profile, and capture the trace list and one trace
+   (needs the user's login). Save under `docs/images/`.
+
+### B. Offline runs (labor; CPU only)
+
+4. **Full optimizer run** (162 configs, successive halving):
+   ```bash
+   GEMINI_API_KEY= uv run --no-sync contextly optimize \
+     --out results/optimize.json --profile-out profiles/optimized.toml
+   ```
+   Takes hours (it indexes every chunker/size first). `--quick` runs a
+   12-config space for a fast check. Then replace "built and tested; a full
+   run is still to be recorded" in README and RESUME with the held-out
+   winner and its Pareto frontier.
+
+### C. Code fixes (each needs a test, then a bench)
+
+5. **Section chunker parses `#` lines inside fenced code blocks as
+   headings.** `workloads/controllers/cron-jobs.md` gets the section path
+   `* * * * *`, `configuration/secret.md` gets `NAME TYPE DATA AGE`, and
+   `{#anchor}` suffixes stay in titles. Fix the heading parser in
+   `src/contextly/ingestion/strategies.py` (and the loader if it parses
+   headings) to skip fenced blocks and strip `{#...}`. Section paths feed
+   chunk boundaries, citations, and the agent's follow-up topic, so after
+   the fix re-run the ladder and the production rows:
+   ```bash
+   uv run --no-sync contextly bench profiles/ladder/*.toml profiles/production.toml
+   uv run --no-sync contextly bench profiles/production-gemini.toml   # needs quota
+   uv run --no-sync contextly gate --update-baseline                 # reason in the PR
+   ```
+   Then refresh the README table (copy `results/RESULTS.md` between the
+   `RESULTS` markers) and retake the README screenshots.
+6. **`gate` ignores the baseline's profile.** `contextly gate` compares any
+   profile against `results/baseline.json` without checking
+   `baseline["profile"]`. Fail with a clear message on a mismatch.
+7. **Offline refusal is weak** (`production` refuses 59% of unanswerable
+   questions; near-misses 19%). Gemini fixes it (100%), so this matters only
+   for the offline path. Idea: an answerability check that requires the
+   question's rare content words to appear in the top chunk, behind the
+   `AbstentionPolicy` port, measured with `calibrate`.
+8. **Agent mixed tasks** (answerable + unanswerable in one message) answer
+   the unanswerable part 75% of the time offline. Measure with Gemini first
+   (item 1) before changing the planner.
+
+### D. Housekeeping
+
+9. Add review round 4 to §5: ACL re-ingest bypass, Gemini model identity,
+   guard split on `?` in headings, nDCG/precision at `top_k`, agent refusal
+   scoring, NUL-mask bypass, RAGAS NaN scored as 1.0, cached async client.
+10. Old local and remote branches (`chore/foundation`, `codestruct`,
+    `feature/*`, `docs/*`, `fix/review-round-4`, `feat/llm-results`, ...)
+    are merged; delete them only after asking the user.
 
 ## 3. Everything that exists
 

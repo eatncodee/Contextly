@@ -90,3 +90,11 @@ def test_errors_count_as_misses_and_refusal_accuracy_needs_unanswerables():
     assert summary["error_rate"] == 0.5
     assert "refusal_accuracy" not in summary
     assert failures["error"] == ["b"]
+
+
+def test_each_item_records_the_generation_guard_outcome(tmp_path: Path):
+    corpus, items = _corpus(tmp_path)
+    strict = Settings(embedding_provider="local-hash", chunker="section", generator="extractive",
+                      abstention="threshold", abstain_threshold=2.0, profile="strict")
+    (run,) = run_benchmark([strict], corpus, items, sandbox_root=tmp_path / "sandboxes")
+    assert {item.guard for item in run.items} == {"abstained:threshold"}

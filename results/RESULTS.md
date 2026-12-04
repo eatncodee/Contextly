@@ -1,5 +1,7 @@
 | Profile | Pipeline | Chunks | Quality | Hit@5 | Recall@5 | MRR | nDCG@5 | Cite support | Answer F1 | Refusal acc | Near-miss refusal | False refusal | Errors | p50 ms |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `production-gemini` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · gemini | 4872 | 0.821 | 0.938 | 0.902 | 0.862 | 0.864 | 0.807 | 0.535 | 1.000 | 1.000 | 0.078 | 0.000 | 4143 |
+| `production` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · extractive | 4872 | 0.608 | 0.938 | 0.902 | 0.862 | 0.864 | 0.479 | 0.201 | 0.594 | 0.188 | 0.133 | 0.000 | 1397 |
 | `12-parent-child` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · extractive | 4872 | 0.574 | 0.938 | 0.902 | 0.862 | 0.864 | 0.491 | 0.207 | 0.406 | 0.062 | 0.102 | 0.000 | 1493 |
 | `10-recursive` | fastembed/BAAI/bge-small-en-v1.5 · recursive · hybrid · cross-encoder · extractive | 2587 | 0.553 | 0.922 | 0.898 | 0.800 | 0.817 | 0.392 | 0.205 | 0.469 | 0.188 | 0.148 | 0.000 | 4180 |
 | `09-cross-encoder-k40` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · cross-encoder · extractive | 3011 | 0.551 | 0.914 | 0.894 | 0.812 | 0.828 | 0.365 | 0.213 | 0.469 | 0.188 | 0.133 | 0.000 | 2220 |

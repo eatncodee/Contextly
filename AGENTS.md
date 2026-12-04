@@ -47,7 +47,7 @@ Dependencies point downward. Do not import a layer from a layer below it.
 ## Commands
 
 ```bash
-uv sync --group dev
+uv sync --extra local --extra agent   # add --extra monitoring for RAGAS + Langfuse
 uv run ruff check src tests
 uv run mypy
 uv run pytest
