@@ -2,8 +2,8 @@
 
 from contextly.agent.evaluate import AgentTask, Part, _run, compound_tasks, declined_by_name
 from contextly.agent.graph import AgentAnswer
-from contextly.generation.generator import NO_INFORMATION
 from contextly.evaluation.golden import Evidence, GoldenItem
+from contextly.generation.generator import NO_INFORMATION
 
 
 def test_a_decline_must_name_the_unanswerable_question():
