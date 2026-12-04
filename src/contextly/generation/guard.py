@@ -16,6 +16,7 @@ from contextly.domain import RetrievedChunk
 from contextly.text import content_tokens, sentences
 
 _CITATION = re.compile(r"\[([^\[\]|]+)\|([^\[\]|]*)\|\s*(\d+)\s*\]")
+_MASK = re.compile(r"\x00(\d+)\x00")
 
 
 @dataclass
@@ -49,9 +50,17 @@ def check_citations(answer: str, chunks: list[RetrievedChunk]) -> CitationCheck:
         return f"[{chunk.citation}]"
 
     check.text = re.sub(r"[ \t]+([.,;:!?])", r"\1", _CITATION.sub(resolve, answer)).strip()
-    for sentence in sentences(check.text):
-        if content_tokens(sentence) and not _CITATION.search(sentence):
-            check.uncited.append(sentence)
+    # A section path such as "Ingress > What is Ingress?" contains sentence
+    # punctuation, so citations are masked before splitting into sentences.
+    labels: list[str] = []
+
+    def mask(match: re.Match[str]) -> str:
+        labels.append(match.group(0))
+        return f"\x00{len(labels) - 1}\x00"
+
+    for sentence in sentences(_CITATION.sub(mask, check.text)):
+        if content_tokens(_MASK.sub(" ", sentence)) and not _MASK.search(sentence):
+            check.uncited.append(_MASK.sub(lambda m: labels[int(m.group(1))], sentence))
     return check
 
 

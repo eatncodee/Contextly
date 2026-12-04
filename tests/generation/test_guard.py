@@ -36,3 +36,19 @@ def test_uncited_sentence_is_reported_not_patched():
     assert check.used_ids == ["a"]
     assert check.uncited == ["They also fly."]
     assert "They also fly." in check.text
+
+
+def test_a_heading_with_sentence_punctuation_does_not_split_its_citation():
+    chunk = RetrievedChunk(
+        id="i",
+        text="body",
+        metadata={"source": "ingress.md", "section_path": "Ingress > What is Ingress? 1. Routing", "chunk_index": 2},
+        score=0.9,
+    )
+    check = check_citations("Ingress exposes HTTP routes [ingress.md | Ingress > What is Ingress? | 2].", [chunk])
+    assert check.ok, check.uncited
+
+
+def test_an_uncited_sentence_is_still_reported_next_to_a_cited_one():
+    check = check_citations("Pods restart on failure [pods.md | Pods | 3]. Jobs never retry.", CHUNKS)
+    assert check.uncited == ["Jobs never retry."]
