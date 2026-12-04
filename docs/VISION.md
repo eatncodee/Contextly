@@ -59,4 +59,4 @@ implementation per port, plus its parameters.
 | 10 | Agent with memory: LangGraph, RAG as a tool, checkpointed state, agent eval | done |
 | 11 | Docker and compose with pgvector | done |
 | 13 | Autopilot: stage attribution, dev/test config search with Pareto frontier, production log mining into the golden set | done |
-| 12 | Case study and results write-up: README results, Gemini benchmark, resume, screenshots | done (agent + RAGAS with Gemini pending, see HANDOFF) |
+| 12 | Case study and results write-up: README results, Gemini benchmark, screenshots | done (agent and RAGAS runs with Gemini pending) |

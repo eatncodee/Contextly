@@ -11,3 +11,6 @@ dist/
 .sandboxes/
 results/runs/
 .contextly/
+
+# Local notes, never published
+.private/

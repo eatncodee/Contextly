@@ -161,7 +161,6 @@ re-syncs and drops the extras.
 - The agent eval and RAGAS scores with Gemini, and a full optimizer run, are
   not recorded yet.
 
-Open work, with exact commands: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 Design record: [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) · Roadmap:
 [`docs/VISION.md`](docs/VISION.md) · Incidents: [`docs/incidents/`](docs/incidents/)
@@ -178,5 +177,5 @@ uv run contextly gate
 CI runs lint, types, tests, golden-set integrity, the quality gate, and a
 Docker build with a health-check smoke test on every pull request.
 
-Corpus: Kubernetes documentation, © The Kubernetes Authors, CC BY 4.0
+Code: MIT ([`LICENSE`](LICENSE)). Corpus: Kubernetes documentation, © The Kubernetes Authors, CC BY 4.0
 (see [`evals/k8s/SOURCE.md`](evals/k8s/SOURCE.md)).
