@@ -24,11 +24,13 @@ from contextly.config import Settings
 from contextly.domain import Citation, RetrievedChunk
 from contextly.evaluation.golden import Evidence, GoldenItem
 from contextly.evaluation.metrics import covers
-from contextly.generation.generator import declines
+from contextly.generation.generator import NO_INFORMATION
 from contextly.sandbox import DEFAULT_ROOT, sandbox
 from contextly.text import content_tokens
 
-PARTIAL_DECLINE = "do not contain information about"
+# `_compose` ends a partial decline with this colon; the whole refusal
+# (NO_INFORMATION) ends with "about that." and must not match it.
+PARTIAL_DECLINE = "do not contain information about:"
 
 
 @dataclass(frozen=True)
@@ -182,7 +184,7 @@ def _run(agent: ResearchAgent, task: AgentTask, memory: bool) -> TaskResult:
         if turn not in scored_turns:
             continue
         cited = [_as_chunk(citation) for citation in reply.citations]
-        whole_refusal = declines(reply.answer) and PARTIAL_DECLINE not in reply.answer.lower()
+        whole_refusal = reply.answer.strip() == NO_INFORMATION and not reply.citations
         for part in turn:
             if part.answerable:
                 expected.extend(part.evidence)
