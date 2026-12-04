@@ -14,14 +14,16 @@ the numbers fails CI.
 - **Production concerns built in.** Tenant isolation in the vector store
   filter, API keys, rate limits, per-request token and cost budgets, retries
   with jitter, a circuit breaker, TTL sandboxes for eval runs, structured
-  query audit logs, and a regression gate in CI.
+  query audit logs (`QUERY_LOG_PATH`), and a regression gate in CI.
 - **Autopilot.** It says *where* each question is lost (retrieval, rerank,
-  refusal, citation), searches 162 pipeline configurations with successive
-  halving on a dev split and reports the winner on held-out questions, and
-  mines production query logs into a review queue that grows the golden set.
+  refusal, citation), can search 162 pipeline configurations with
+  successive halving on a dev split and report the winner on held-out
+  questions, and mines production query logs into a review queue that grows
+  the golden set.
 - **Agent with memory.** A LangGraph research agent that splits compound
   questions, resolves follow-ups from durable SQLite memory, and declines the
-  parts the documents do not cover.
+  parts the documents do not cover. Memory lifts follow-up success from 0.27
+  to 0.45 in an ablation ([`results/agent.json`](results/agent.json)).
 
 ## Results
 
@@ -33,7 +35,7 @@ from the row above. Full table: [`results/RESULTS.md`](results/RESULTS.md).
 
 | Profile | Pipeline | Chunks | Quality | Hit@5 | Recall@5 | MRR | nDCG@5 | Cite support | Answer F1 | Refusal acc | Near-miss refusal | False refusal | Errors | p50 ms |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `12-parent-child` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · extractive | 4872 | 0.574 | 0.938 | 0.902 | 0.862 | 0.864 | 0.491 | 0.207 | 0.406 | 0.062 | 0.102 | 0.000 | 1356 |
+| `12-parent-child` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · extractive | 4872 | 0.574 | 0.938 | 0.902 | 0.862 | 0.864 | 0.491 | 0.207 | 0.406 | 0.062 | 0.102 | 0.000 | 1493 |
 | `10-recursive` | fastembed/BAAI/bge-small-en-v1.5 · recursive · hybrid · cross-encoder · extractive | 2587 | 0.553 | 0.922 | 0.898 | 0.800 | 0.817 | 0.392 | 0.205 | 0.469 | 0.188 | 0.148 | 0.000 | 4180 |
 | `09-cross-encoder-k40` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · cross-encoder · extractive | 3011 | 0.551 | 0.914 | 0.894 | 0.812 | 0.828 | 0.365 | 0.213 | 0.469 | 0.188 | 0.133 | 0.000 | 2220 |
 | `08-cross-encoder` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · cross-encoder · extractive | 3011 | 0.549 | 0.914 | 0.891 | 0.814 | 0.826 | 0.359 | 0.210 | 0.469 | 0.188 | 0.141 | 0.000 | 1073 |
@@ -94,7 +96,7 @@ uv run contextly ask "What is a PodDisruptionBudget? How does it differ from a S
 uv run contextly bench profiles/ladder/*.toml                  # reproduce the results table
 uv run contextly diagnose results/runs/09-cross-encoder-k40.json # where questions are lost
 uv run contextly optimize                                      # search configs, verify on held-out items
-uv run contextly mine-logs logs/queries.jsonl                  # production gaps -> review queue
+uv run contextly mine-logs $QUERY_LOG_PATH                     # production gaps -> review queue
 uv run contextly serve                                         # HTTP API + chat page on :8000
 ```
 
@@ -110,9 +112,12 @@ Set `GEMINI_API_KEY` for model-written answers; everything else runs offline.
   The original generator stamped the top chunk's label on uncited model
   sentences, giving hallucinations real-looking sources. Now: verify,
   re-ask once, fall back to quoting.
-- **Abstention is calibrated, not guessed.** `contextly calibrate` replays a
-  recorded run at every score threshold and picks the best balance between
-  refusing unanswerable and answering answerable questions.
+- **Abstention is calibrated, not guessed, and it is the weak spot.**
+  `contextly calibrate` replays a recorded run at every score threshold and
+  picks the best balance on a dev split. The threshold it picks does not hold
+  up on the held-out split (refusal accuracy 0.33,
+  [`results/calibration.json`](results/calibration.json)), so a rerank score
+  alone is not enough to detect unanswerable questions.
 - **Failures degrade, they do not crash.** Over-budget requests never reach
   the model; transient errors retry with jitter; a tripped breaker fails fast;
   every path ends in a cited extractive answer or the refusal.
