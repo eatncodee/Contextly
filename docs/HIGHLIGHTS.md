@@ -173,11 +173,25 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
 
 ## 5. Stories worth telling (situation → action → result)
 
-**Fabricated citations (INC-003).** The original generator stamped the top
-chunk's label on model sentences that cited nothing, so hallucinations
-carried real-looking sources. Built the citation guard: verify, re-ask
-once, fall back to quoting. With Gemini, citation support went from 48% to
-81% and 134 of 136 replies passed.
+**Fabricated citations (INC-003, severity S1).** The original generator
+stamped the top chunk's label on model sentences that cited nothing, so
+hallucinations carried real-looking sources; it was caught in code review.
+Built the citation guard: verify, re-ask once, fall back to quoting. On the
+160-question Gemini run (`results/runs/production-gemini.json`, per-item
+`guard`):
+
+| Outcome | Replies |
+| --- | --- |
+| Accepted on the first try (cited answer or the model's own refusal) | 127 |
+| Accepted after one citation re-ask | 7 |
+| Fell back to direct quotes (citations still failed) | 1 |
+| Degraded to quotes after model retries ran out | 1 |
+| Refused by the score threshold before reaching the model | 24 |
+
+Citation support rose from 48% to 81%, and 134 of the 136 replies that
+reached the model were accepted. Two later fixes closed related gaps: a
+heading containing `?` split a valid citation in two, and a NUL sequence in
+an answer could fake the guard's citation mask.
 
 **A refusal threshold that did not generalize.** A rerank-score threshold
 chosen on dev data refused only 33% of unanswerable questions on held-out
