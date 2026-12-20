@@ -167,8 +167,8 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
   `evals/k8s/changes/2026-11-28-audit-repairs.md`.
 - **Agent follow-up suite:** 14 two-turn conversations in
   `evals/k8s/agent_followups.jsonl`, plus generated compound and mixed tasks.
-- **Non-root Docker image** (`USER contextly`), Compose with pgvector, and an
-  MIT license; the repo is public.
+- **Non-root Docker image** (`USER contextly`) and Compose with pgvector.
+  The public repository uses the [PolyForm Noncommercial License 1.0.0](../LICENSE).
 - **Screenshots** of a cited answer and a refusal in `docs/images/`.
 
 ## 5. Stories worth telling (situation → action → result)

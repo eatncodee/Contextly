@@ -3,6 +3,8 @@ name = "contextly"
 version = "0.1.0"
 description = "Contextly: section-aware ingestion, ANN search, reranking, and evaluation"
 readme = "README.md"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "Rudraksh Gulati", email = "rudrakshgulati5@gmail.com" }
 ]

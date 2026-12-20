@@ -1,5 +1,7 @@
 # Contextly
 
+[Source available for noncommercial use](#license)
+
 A production RAG system that answers from a document corpus with a citation
 for every claim, and says **no** when the documents do not contain the
 answer. Every stage is a swappable implementation behind a port, every
@@ -177,5 +179,18 @@ uv run contextly gate
 CI runs lint, types, tests, golden-set integrity, the quality gate, and a
 Docker build with a health-check smoke test on every pull request.
 
-Code: MIT ([`LICENSE`](LICENSE)). Corpus: Kubernetes documentation, © The Kubernetes Authors, CC BY 4.0
-(see [`evals/k8s/SOURCE.md`](evals/k8s/SOURCE.md)).
+## License
+
+Copyright © 2026 Rudraksh Gulati.
+
+Contextly is available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+You can study, run, modify, and share the code for noncommercial purposes
+under the license terms. For commercial use, contact
+[Rudraksh Gulati](https://github.com/eatncodee) for a separate license.
+
+Versions already released under MIT retain their original terms.
+See the [last MIT revision](https://github.com/eatncodee/Contextly/tree/8bb25c5479a615b373ce9db1f2e29e43aa8d0293).
+
+The Kubernetes documentation corpus remains © The Kubernetes Authors,
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+See [corpus sources and changes](evals/k8s/SOURCE.md).
