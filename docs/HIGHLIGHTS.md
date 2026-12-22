@@ -44,12 +44,16 @@ All on the 160-question benchmark, top-5 retrieval.
 | MRR | 0.29 → 0.86 | same |
 | Unanswerable questions declined, with Gemini | 32 / 32 | `production-gemini` row |
 | False refusals (answerable questions refused), with Gemini | 7.8% | same |
+| Near-miss questions declined (on topic, but not in the docs), offline → Gemini | 3 / 16 → 16 / 16 | `production` → `production-gemini` |
+| Unanswerable questions that got an answer anyway | 13 → 0 of 32 | same, via `contextly diagnose` |
+| Questions with no loss at any stage | 103 → 134 of 160 | same |
+| Evidence found in the candidate pool, before the top-5 cut | 98% (all of it for 124 of 128) | per-item `candidate_recall` in `results/runs/production-gemini.json` |
 | Citation support (cited passage really holds the evidence) | 48% → 81% | `production` → `production-gemini` |
 | Answer token F1 | 0.20 → 0.54 | same |
 | Replies accepted by the citation guard | 134 of 136 (7 after one re-ask) | per-item `guard` in `results/runs/production-gemini.json` |
 | Score-threshold refusal on held-out data | 33% | `results/calibration.json` |
 | Agent follow-up success, memory off → on | 27% → 45% (11 tasks) | `results/agent.json` |
-| Tests | 183 | `uv run pytest --collect-only` |
+| Tests | 187 | `uv run pytest --collect-only` |
 | CI gate tolerance | fails on any metric drop > 0.02 | `.github/workflows/ci.yml`, `results/baseline.json` |
 
 What moved retrieval the most (ladder rows): adding BM25 took recall@5 from
@@ -69,7 +73,14 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
   Gemini. A content-addressed SQLite cache keys vectors by provider, model,
   and width.
 - **Metadata filters run inside the store** (Chroma `where`, Postgres
-  `WHERE`) before the vector search, never as a Python loop afterward.
+  `WHERE`), never as a Python loop afterward.
+- **Small tenants still get full results.** HNSW alone applies a `WHERE`
+  after collecting its neighbors, so a narrow tenant or ACL slice could come
+  back short or empty. With pgvector 0.8 or later, filtered queries use
+  iterative scans, which keep walking the graph until enough rows pass.
+- **The BM25 cache can't serve deleted text.** Each cached index stores the
+  store's revision, read before the scan, so a write from any process makes
+  the next query rebuild it. The cache is LRU-bounded per filter.
 
 ### Answering: cite or decline
 - Every answer carries structured citations (source, section path, chunk
@@ -104,6 +115,9 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
 ### Autopilot
 - `diagnose` attributes every miss to the stage that lost it: retrieval,
   rerank, refusal, citation, or hallucination.
+  On the Gemini run it changed the to-do list: of 26 lost questions, 15 lost
+  evidence between the candidate pool and the top 5, and only 1 was never
+  retrieved. 9 of those 15 are multi-hop.
 - `optimize` searches 162 pipeline configurations with successive halving
   on a dev split and reports the winner and a Pareto frontier on held-out
   questions.
@@ -143,11 +157,12 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
   and whether it was used in the answer.
 - Optional Langfuse trace per query, including the guard outcome.
 - Freshness warnings for documents older than a configured age.
+  They also flag cited passages that say a feature is deprecated or removed.
 
 ### Engineering and delivery
 - Python 3.14, uv, FastAPI API, CLI, and a chat page.
 - Chroma locally, PostgreSQL + pgvector (HNSW) in Docker Compose.
-- GitHub Actions: ruff, mypy, pytest (183 tests), golden-set integrity,
+- GitHub Actions: ruff, mypy, pytest (187 tests), golden-set integrity,
   pgvector integration tests against a Postgres service, the quality gate
   with a PR comment, and a Docker build with a health-check smoke test.
 - Every stage is a `Protocol` with a named registry, selected by one TOML
@@ -188,7 +203,7 @@ Built the citation guard: verify, re-ask once, fall back to quoting. On the
 | Degraded to quotes after model retries ran out | 1 |
 | Refused by the score threshold before reaching the model | 24 |
 
-Citation support rose from 48% to 81%, and 134 of the 136 replies that
+Against the extractive generator, citation support rose from 48% to 81%, and 134 of the 136 replies that
 reached the model were accepted. Two later fixes closed related gaps: a
 heading containing `?` split a valid citation in two, and a NUL sequence in
 an answer could fake the guard's citation mask.
@@ -243,6 +258,13 @@ success from 27% to 45%.
   numbers.
 - The Gemini numbers are one run; 32 unanswerable questions and 11
   follow-up tasks are small samples.
+- Multi-hop is the weakest category: 4 of 16 come through with no loss,
+  mostly because one of the passages needed drops out of the top 5.
+- The 48% → 81% citation gain compares the extractive generator with Gemini
+  behind the guard. It measures the two together, not the guard alone.
+- With memory on, the agent wrongly answered 2 of 3 follow-ups it should have
+  declined, against 1 of 3 with memory off. Memory helps follow-ups but can
+  carry a topic too far.
 - Offline (no LLM), the system refuses only 59% of unanswerable questions.
 - The agent eval and RAGAS scores with Gemini, and a full optimizer run,
   are not yet recorded.
@@ -251,6 +273,9 @@ success from 27% to 45%.
 
 ## 8. Likely interview questions
 
+- **What would you fix next?** Ranking for multi-hop questions. `diagnose`
+  shows 98% of the evidence reaches the candidate pool, so better retrieval
+  would add little; the top-5 cut loses 15 questions and retrieval loses 1.
 - **Which change mattered most?** Adding BM25 (recall@5 43% → 78%), then BGE
   embeddings (86%). Reranking mainly improved ordering (MRR 0.70 → 0.81).
 - **Why not just a score threshold for refusing?** It refused 33% of
