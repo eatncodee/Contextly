@@ -233,10 +233,10 @@ Chroma metadata values are scalars, plus one list (`section_titles`) so a sectio
 | `acl` | Lowercase groups allowed to read the chunk; `*` means the whole tenant |
 | `doc_updated_at` | Source file modification time (UTC), used for staleness warnings |
 
-Re-ingest embeds the new chunks first, then deletes that tenant's rows for
-the `source`, then inserts. A failed embedding call therefore leaves the
-previous version searchable, and the failure is listed in
-`IngestReport.failed` while the rest of the batch continues. Chunk ids for a
+Re-ingest embeds the new chunks first, then swaps them in as one step (see
+"Replacing a source"). A failure at any point leaves the previous version
+searchable, and is listed in `IngestReport.failed` while the rest of the batch
+continues. Chunk ids for a
 tenant other than `public` are prefixed with the tenant, so two tenants can
 ingest the same file name without overwriting each other.
 
