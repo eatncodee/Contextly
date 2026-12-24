@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from contextly.config import Settings
 from contextly.domain import GenerationResult
-from contextly.logs import get_logger
+from contextly.logs import current_request_id, get_logger
 
 logger = get_logger(__name__)
 
@@ -33,7 +33,7 @@ class QueryObserver:
 
     def record(self, result: GenerationResult, request_id: str | None = None) -> dict:
         """Build the audit record, write it where configured, and return it."""
-        record = build_record(result, request_id)
+        record = build_record(result, request_id or current_request_id())
         timings = result.timings_ms
         logger.info(
             "query.finished",

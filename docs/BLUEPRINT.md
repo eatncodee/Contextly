@@ -553,7 +553,8 @@ query id.
 `contextly.logs` configures one stderr handler for the whole process, so
 command output on stdout stays parseable. `LOG_FORMAT` is `text` or `json`
 (the Docker image sets `json`). `LOG_LEVEL` defaults to `INFO` for `serve` and
-`WARNING` for other commands. Libraries log at `WARNING` and above.
+`WARNING` for other commands. Library records at `WARNING` and above are
+kept as `library.message` with their code location; their text is withheld.
 
 A line is one named event plus facts, and carries `request_id`, `tenant`, or
 `run_id` from the surrounding `log_context`.
@@ -571,9 +572,10 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 Logs never hold questions, answers, document text, filenames, API keys, or
 connection strings. A document appears as `doc_id`, a hash of its source name.
 An exception is written as its type, numeric codes, and code locations without
-its message, because messages often quote the data that caused them. Field
-names come from `logs.FIELDS`; `tests/test_logs.py` parses every log call in
-`src/` against it and runs the API and agent with a marker word that must not
+its message, because messages often quote the data that caused them. The logger
+drops any field outside `logs.FIELDS` and replaces a value that is not a short
+plain token with `<redacted>`. `tests/test_logs.py` also parses every log call
+in `src/` and runs the API and agent with a marker word that must not
 appear in the output. The opt-in audit log above is the only place query
 contents are written.
 

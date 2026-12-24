@@ -141,6 +141,8 @@ class CircuitBreaker:
                     self._failures = 0
             if opened:
                 logger.warning("breaker.opened", error_type=type(exc).__name__)
+            elif trial:
+                logger.info("breaker.closed")
             raise
         with self._lock:
             self._trial_in_flight = False

@@ -1,21 +1,24 @@
 """Structured logging for the whole project.
 
 `get_logger(__name__)` returns an `EventLogger`: a call names one event and
-passes facts as keywords, `logger.info("ingest.file", doc_id=..., chunks=3)`.
+passes facts as keywords, `logger.info("ingest.finished", doc_id=..., chunks=3)`.
 `log_context` attaches ids (request, tenant, job) to every line logged inside
 it, across threads and tasks that copy the context.
 
 Privacy boundary: logs never hold a question, an answer, document text, a
-filename, an API key, or a connection string. Field names come from `FIELDS`,
-and exceptions are written as type, safe codes, and code locations, because
-exception messages routinely quote the data that caused them. The opt-in
-query audit log (`observability.py`) is the only place query contents go.
+filename, an API key, or a connection string. This is enforced when a line is
+logged: a field outside `FIELDS` is dropped, a value that is not a short plain
+token becomes `<redacted>`, and exceptions are written as type, safe codes, and
+code locations, because their messages routinely quote the data that caused
+them. Library messages are withheld for the same reason. The opt-in query
+audit log (`observability.py`) is the only place query contents go.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import traceback
 from collections.abc import Iterator
@@ -74,18 +77,22 @@ FIELDS = frozenset(
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 FORMATS = ("text", "json")
 
+REDACTED = "<redacted>"
 _ROOT = "contextly"
+_EVENT = re.compile(r"[a-z_]+\.[a-z_]+")
+_TOKEN = re.compile(r"[A-Za-z0-9._:/{}@+-]{0,128}")
+# A filename is a valid token, so the one field that stands for a document has its own shape.
+_SHAPES = {"doc_id": re.compile(r"[0-9a-f]{16}")}
+# Server lifecycle messages. Nothing in them comes from a request once WebSockets are off (see `serve`).
+_TRUSTED_LIBRARIES = frozenset({"uvicorn.error"})
 _context: ContextVar[dict[str, LogValue] | None] = ContextVar("contextly_log_context", default=None)
 
 
 class EventLogger:
-    """Named events with keyword facts. The signature leaves no room for free text."""
+    """Named events with keyword facts."""
 
     def __init__(self, logger: logging.Logger) -> None:
         self._logger = logger
-
-    def log(self, level: int, event: str, /, **fields: LogValue) -> None:
-        self._log(level, event, fields)
 
     def debug(self, event: str, /, **fields: LogValue) -> None:
         self._log(logging.DEBUG, event, fields)
@@ -106,8 +113,17 @@ class EventLogger:
     def _log(self, level: int, event: str, fields: dict[str, LogValue], exc_info: bool = False) -> None:
         if self._logger.isEnabledFor(level):
             # Captured here, not in the formatter, so a handler on another thread sees the caller's ids.
-            merged = {**(_context.get() or {}), **fields}
-            self._logger.log(level, "%s", event, exc_info=exc_info, extra={"event_fields": merged})
+            merged = {**(_context.get() or {}), **_safe(fields)}
+            name = event if _EVENT.fullmatch(event) else "log.invalid_event"
+            self._logger.log(level, "%s", name, exc_info=exc_info, extra={"event_fields": merged})
+
+
+def _safe(fields: dict[str, LogValue]) -> dict[str, LogValue]:
+    return {
+        name: REDACTED if isinstance(value, str) and not _SHAPES.get(name, _TOKEN).fullmatch(value) else value
+        for name, value in fields.items()
+        if name in FIELDS
+    }
 
 
 def get_logger(name: str) -> EventLogger:
@@ -117,7 +133,7 @@ def get_logger(name: str) -> EventLogger:
 @contextmanager
 def log_context(**fields: LogValue) -> Iterator[None]:
     """Add `fields` to every event logged inside the block. Nested blocks inherit and restore."""
-    token = _context.set({**(_context.get() or {}), **fields})
+    token = _context.set({**(_context.get() or {}), **_safe(fields)})
     try:
         yield
     finally:
@@ -133,7 +149,12 @@ def bind(**fields: LogValue) -> None:
     """
     current = _context.get()
     if current is not None:
-        current.update(fields)
+        current.update(_safe(fields))
+
+
+def current_request_id() -> str | None:
+    value = (_context.get() or {}).get("request_id")
+    return value if isinstance(value, str) else None
 
 
 def configure_logging(level: str = "INFO", fmt: str = "text", stream: TextIO | None = None) -> None:
@@ -156,9 +177,7 @@ def configure_logging(level: str = "INFO", fmt: str = "text", stream: TextIO | N
     root.addHandler(handler)
     root.setLevel(logging.WARNING)
     logging.getLogger(_ROOT).setLevel(level)
-    logging.getLogger("uvicorn").setLevel(logging.INFO)
-    # pypdf warnings can quote bytes of the document being parsed.
-    logging.getLogger("pypdf").setLevel(logging.CRITICAL)
+    logging.getLogger("uvicorn").setLevel("INFO" if level == "DEBUG" else level)
 
 
 class JsonFormatter(logging.Formatter):
@@ -185,13 +204,16 @@ def _plain(value: object) -> str:
 
 
 def _payload(record: logging.LogRecord) -> dict[str, Any]:
+    ours = record.name == _ROOT or record.name.startswith(f"{_ROOT}.")
     payload: dict[str, Any] = {
         "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
         "level": record.levelname,
         "logger": record.name,
         # Library messages can span lines; one record must stay one line.
-        "event": " ".join(record.getMessage().split()),
+        "event": " ".join(record.getMessage().split()) if ours or record.name in _TRUSTED_LIBRARIES else "library.message",
     }
+    if payload["event"] == "library.message":
+        payload["location"] = f"{_module_path(record.pathname)}:{record.lineno}"
     payload.update(getattr(record, "event_fields", None) or (_context.get() or {}))
     if record.exc_info and record.exc_info[1] is not None:
         payload["error"] = describe_error(record.exc_info[1])

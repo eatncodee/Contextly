@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import re
 import tempfile
 import time
@@ -58,7 +57,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
     app.state.rag = rag
     keys = KeyRing.from_file(rag.settings.api_keys_file) if rag.settings.api_keys_file else None
     if keys is None:
-        logger.warning("auth.disabled", reason="API_KEYS_FILE is not set", tenant=Principal().tenant)
+        logger.warning("auth.disabled", reason="api_keys_file_unset", tenant=Principal().tenant)
     limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 60, capacity=rag.settings.rate_limit_per_minute)
     # Bodies are parsed before the per-key limit runs, so requests that will
     # fail auth get a cheap per-IP bucket here first. Valid keys skip it; their
@@ -136,9 +135,11 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         name = Path(file.filename or "upload.txt").name
         content = await file.read(rag.settings.max_upload_bytes + 1)
         if len(content) > rag.settings.max_upload_bytes:
+            bind(reason="body_too_large")
             raise HTTPException(status_code=413, detail="file too large")
         groups = [part.strip().lower() for part in acl.split(",") if part.strip()] or [PUBLIC_ACL]
         if keys is not None and not set(groups) <= {PUBLIC_ACL, *caller.groups}:
+            bind(reason="acl_not_allowed")
             raise HTTPException(status_code=403, detail="acl may only name your own groups or *")
         try:
             with tempfile.TemporaryDirectory() as tmp:
@@ -147,6 +148,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
                 writer_groups = caller.groups if keys is not None else None
                 report = await run_in_threadpool(rag.ingest, dest, caller.tenant, groups, writer_groups)
         except SourceForbidden as exc:
+            bind(reason="source_forbidden")
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except UnsupportedFileType as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -240,7 +242,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     app.add_middleware(BodyLimit, max_bytes=rag.settings.max_upload_bytes)
-    # Added last so it is outermost and sees the status every other layer sends.
+    # Added last so it wraps every layer except Starlette's own 500 handler, which it stands in for.
     app.add_middleware(RequestLog)
     return app
 
@@ -254,7 +256,8 @@ class RequestLog:
 
     The route template is logged, never the raw path: `/documents/{source}`
     paths contain filenames. A caller's `x-request-id` is kept only when it is
-    a short plain token, so it cannot carry content into the logs.
+    a short plain token. An unhandled error is answered here, not re-raised, so
+    the 500 also carries the id and the server does not log it a second time.
     """
 
     def __init__(self, app) -> None:
@@ -281,19 +284,20 @@ class RequestLog:
             try:
                 await self.app(scope, receive, tagged_send)
             except Exception:
-                status = 500
                 logger.exception("http.failed", method=scope["method"], route=_route(scope))
-                raise
+                if status != "aborted":
+                    raise  # the response has started; only closing the connection can signal the failure
+                body = b"Internal Server Error"
+                headers = [(b"content-type", b"text/plain; charset=utf-8"), (b"content-length", str(len(body)).encode())]
+                await tagged_send({"type": "http.response.start", "status": 500, "headers": headers})
+                await tagged_send({"type": "http.response.body", "body": body})
             finally:
                 route = _route(scope)
-                logger.log(
-                    logging.DEBUG if route in _QUIET_ROUTES and status == 200 else logging.INFO,
-                    "http.request",
-                    method=scope["method"],
-                    route=route,
-                    status=status,
-                    duration_ms=round((time.perf_counter() - started) * 1000, 1),
-                )
+                elapsed = round((time.perf_counter() - started) * 1000, 1)
+                if route in _QUIET_ROUTES and status == 200:
+                    logger.debug("http.request", method=scope["method"], route=route, status=status, duration_ms=elapsed)
+                else:
+                    logger.info("http.request", method=scope["method"], route=route, status=status, duration_ms=elapsed)
 
 
 def _route(scope) -> str:
@@ -333,6 +337,7 @@ class BodyLimit:
                 seen += len(message.get("body", b""))
                 if seen > self.max_bytes:
                     too_large = True
+                    bind(reason="body_too_large")
                     return {"type": "http.disconnect"}
             return message
 
