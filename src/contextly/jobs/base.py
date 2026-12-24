@@ -105,7 +105,7 @@ JOB_QUEUES: Registry[JobQueue] = Registry("job queue")
 def build_job_queue(settings: Settings, execute: Execute) -> JobQueue:
     from contextly.jobs import local  # noqa: F401 - registers itself
 
-    if settings.job_queue == "redis":
+    if settings.job_queue != "local":
         try:
             from contextly.jobs import redis_queue  # noqa: F401 - registers itself
         except ImportError as exc:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from contextly.config import Settings
 from contextly.indexing.base import IndexMismatch, SourceForbidden, VectorIndex
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.ingestion.loaders import UnreadableFile, UnsupportedFileType
+from contextly.ingestion.loaders import UnreadableFile, UnsupportedFileType, file_type_for
 from contextly.ingestion.pipeline import ingest_file
 from contextly.ingestion.strategies import ChunkingStrategy
 from contextly.jobs.base import IngestJob, JobFailed, JobResult
@@ -111,6 +112,14 @@ def _index(job: IngestJob, settings: Settings, parts: IndexParts) -> JobResult:
         path, job.source, store, parts.embedder, parts.chunker, job.version, job.tenant, job.acl, job.writer_groups, digest
     )
     return JobResult(written.outcome, written.chunks)
+
+
+def upload_path(settings: Settings, job_id: str, source: str) -> Path:
+    """Where an upload is stored. The name is fixed, because the filename is user content."""
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise ValueError("malformed job id")
+    file_type_for(Path(source))
+    return settings.upload_dir.resolve() / job_id / f"upload{Path(source).suffix.lower()}"
 
 
 def discard(job: IngestJob) -> None:

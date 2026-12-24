@@ -355,15 +355,24 @@ share. `docker compose up` starts it with two workers; `INGEST_WORKERS` sets
 the number.
 
 - Redis holds the job record, filename included, but never the document or an
-  error message. Payloads are JSON, not pickle, so writing to Redis does not
-  let anyone run code in a worker. Compose does not publish the Redis port.
+  error message. A worker runs only the ingest function, whatever Redis names,
+  and works out the file path itself. Anyone who can write to Redis can still
+  forge or drop jobs, and so change documents of any tenant: keep it private, as
+  Compose does by not publishing the port.
+- Each collection has its own queue, so the API and its workers must use the
+  same `COLLECTION_NAME`.
 - Each job runs in its own child process with a 10-minute limit. A crashed
   child is retried after the first delay. A job past the limit fails with
-  `timeout`.
+  `timeout`, one minute later if it is stuck in native code.
+- Every idle worker also looks for unfinished jobs that RQ no longer holds and
+  restarts them (`job.recovered`), and deletes uploads whose job is over. A
+  stored file with no job at all is deleted after a day.
 - When a whole worker dies, an idle worker restarts its job within 3 minutes.
   If every worker is busy, that waits until one finishes a job. A job lost on
   all four attempts fails with `worker_lost`.
 - SIGTERM lets a worker finish its job first. Compose allows 2 minutes.
+- Workers survive a Redis outage. A job that runs through one finishes, or is
+  run again if it ended while Redis was away.
 - While Redis is down, uploads and job status answer 503, and queries and
   `/health` keep working. Redis writes every accepted upload to disk, so jobs
   survive a restart.
@@ -372,8 +381,9 @@ the number.
   `EMBED_THREADS` limits the local embedding model's threads per process.
 
 `scripts/crash_test.py` uploads two versions of 100 documents while it kills
-workers at random. It passes only if every job finishes and each document holds
-exactly its latest version.
+workers and their child processes at random. It passes only if every job
+finishes, no upload is left on disk, and each document holds exactly its latest
+version.
 
 ## Phase 2 — generation
 
