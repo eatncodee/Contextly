@@ -13,6 +13,7 @@ minute; `test_a_dead_workers_job_restarts_within_three_minutes` adds it up.
 
 from __future__ import annotations
 
+import os
 from dataclasses import asdict
 from typing import Any
 
@@ -201,6 +202,7 @@ def run_worker(settings: Settings, burst: bool = False) -> None:
     global _worker_settings
     _worker_settings = settings
     _require_shared_store(settings)
+    os.nice(10)  # someone is waiting for a query, nobody for an upload
     worker = _build_worker(settings)
     logger.info("worker.started", store="pgvector", chunker=settings.chunker, embedder=settings.resolved_embedding_provider())
     worker.work(burst=burst, with_scheduler=True, logging_level="WARNING")

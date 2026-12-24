@@ -9,6 +9,7 @@ x-contextly: &contextly
     JOB_QUEUE: redis
     REDIS_URL: redis://redis:6379/0
     UPLOAD_DIR: /data/uploads
+    EMBED_THREADS: ${EMBED_THREADS:-2}
   volumes:
     - appdata:/data
     - models:/home/contextly/.cache/contextly
@@ -55,6 +56,8 @@ services:
   worker:
     <<: *contextly
     command: ["contextly", "worker"]
+    # Queries come first when the CPU is full. `nice` does not reach across containers.
+    cpu_shares: 256
     healthcheck:
       disable: true
     deploy:

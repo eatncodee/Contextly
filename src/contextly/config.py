@@ -80,6 +80,7 @@ class Settings:
     redis_url: str | None = None
     upload_dir: Path = Path(".contextly/uploads")
     max_queued_jobs: int = 200
+    embed_threads: int = 0  # per process, for the local model; 0 uses every core
     abstention: str = "none"
     abstain_threshold: float = 0.0
     llm_timeout_s: float = 20.0
@@ -145,6 +146,7 @@ class Settings:
             redis_url=_env_text("REDIS_URL"),
             upload_dir=Path(_env_text("UPLOAD_DIR") or ".contextly/uploads"),
             max_queued_jobs=_env_int("MAX_QUEUED_JOBS", 200),
+            embed_threads=_env_int("EMBED_THREADS", 0),
             abstain_threshold=float(os.getenv("ABSTAIN_THRESHOLD", "0") or 0),
             max_request_tokens=_env_int("MAX_REQUEST_TOKENS", 12000),
             max_request_cost_usd=float(os.getenv("MAX_REQUEST_COST_USD", "0.02") or 0.02),

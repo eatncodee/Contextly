@@ -368,6 +368,8 @@ the number.
   `/health` keep working. Redis writes every accepted upload to disk, so jobs
   survive a restart.
 - Finished jobs can be read for 7 days.
+- Workers run at a lower CPU priority than the API, so queries stay responsive.
+  `EMBED_THREADS` limits the local embedding model's threads per process.
 
 `scripts/crash_test.py` uploads two versions of 100 documents while it kills
 workers at random. It passes only if every job finishes and each document holds
