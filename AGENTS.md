@@ -38,6 +38,7 @@ Dependencies point downward. Do not import a layer from a layer below it.
 - `generation/` covers query rewrite, rerank, grounded generation, and the query pipeline.
 - `evaluation/` has the evaluators.
 - `resilience.py` (retry, breaker, budget, rate limit), `sandbox.py` (TTL environments), and `security.py` (principals, tenant scoping) are cross-cutting helpers.
+- `logs.py` holds structured logging. It imports nothing from the project, so any layer may use it.
 - `compare.py` is the legacy chunker harness; `bench.py` and `gate.py` run the golden-set benchmark and the CI gate.
 - `agent/` is the LangGraph research agent. It sits above `app.py` and calls `ProductionRAG` only.
 - `app.py` holds `ProductionRAG`, the only object the interfaces construct.
@@ -78,3 +79,11 @@ is present.
 - Before a PR, run ruff, mypy, and pytest. All three must pass.
 - When something breaks in a way worth remembering, add a write-up under
   `docs/incidents/`.
+
+## Lessons and checks
+
+- A log call wrote the user's raw question, and no INFO line was ever shown
+  because logging was not configured. Log through `contextly.logs.get_logger`
+  with a literal event and fields from `logs.FIELDS`; never add a field that
+  can hold user content. Checked by `tests/test_logs.py` and ruff `T20`, `LOG`,
+  `G`, `BLE`, `S110`.

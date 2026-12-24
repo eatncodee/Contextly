@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-import logging
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from contextly.config import Settings
 from contextly.domain import GenerationResult
+from contextly.logs import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class QueryObserver:
@@ -29,20 +29,25 @@ class QueryObserver:
                     host=settings.langfuse_host,
                 )
             except ImportError:
-                logger.warning("Langfuse credentials are set but the langfuse package is missing")
+                logger.warning("langfuse.package_missing")
 
     def record(self, result: GenerationResult, request_id: str | None = None) -> dict:
         """Build the audit record, write it where configured, and return it."""
         record = build_record(result, request_id)
+        timings = result.timings_ms
         logger.info(
-            "query %s refused=%s chunks=%d cited=%d top=%.3f total_ms=%.1f guard=%s",
-            record["query_id"],
-            record["refused"],
-            len(result.chunks),
-            len(result.citations),
-            record["top_score"],
-            result.timings_ms.get("total", 0.0),
-            result.pipeline.get("guard", "-"),
+            "query.finished",
+            request_id=record["query_id"],
+            refused=record["refused"],
+            candidates=result.candidates,
+            chunks=len(result.chunks),
+            cited=len(result.citations),
+            top_score=round(record["top_score"], 3),
+            guard=result.pipeline.get("guard", "-"),
+            retrieve_ms=timings.get("retrieve", 0.0),
+            rerank_ms=timings.get("rerank", 0.0),
+            generate_ms=timings.get("generate", 0.0),
+            duration_ms=timings.get("total", 0.0),
         )
         if self.path is not None:
             try:
@@ -50,7 +55,7 @@ class QueryObserver:
                 with self.path.open("a", encoding="utf-8") as stream:
                     stream.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
             except OSError:
-                logger.exception("Could not append query audit record to %s", self.path)
+                logger.exception("query.audit_failed")
 
         if self._langfuse is not None:
             try:
@@ -69,7 +74,7 @@ class QueryObserver:
                     pass
                 self._langfuse.flush()
             except Exception:
-                logger.exception("Could not export query observation to Langfuse")
+                logger.exception("langfuse.export_failed")
         return record
 
 

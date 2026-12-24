@@ -8,7 +8,6 @@ contain the answer.
 
 from __future__ import annotations
 
-import logging
 import re
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -17,12 +16,13 @@ from contextly.config import Settings
 from contextly.domain import RetrievedChunk
 from contextly.generation.guard import CitationCheck, check_citations
 from contextly.generation.llm import ChatClient, Message, OpenAICompatibleClient, ResilientChat
+from contextly.logs import get_logger
 from contextly.prompts import Prompt, load_prompt
 from contextly.registry import Registry
 from contextly.resilience import Budget, BudgetExceeded, CircuitOpen, RetriesExhausted
 from contextly.text import query_coverage, sentences
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 NO_INFORMATION = "No. The indexed documents do not contain information about that."
 _FENCE = re.compile(r"<\s*/?\s*document\b[^>]*>", re.IGNORECASE)
@@ -117,7 +117,7 @@ class GeminiGenerator:
         except (BudgetExceeded, CircuitOpen, RetriesExhausted) as exc:
             return self._degrade(question, chunks, prompt_ref, f"degraded:{type(exc).__name__}", budget)
         except Exception as exc:
-            logger.exception("model call failed; answering extractively")
+            logger.exception("answer.model_failed", generator=self.name)
             return self._degrade(question, chunks, prompt_ref, f"degraded:{type(exc).__name__}", budget)
         meta = _usage(budget)
         if check is None:
@@ -129,6 +129,7 @@ class GeminiGenerator:
     def _degrade(
         self, question: str, chunks: list[RetrievedChunk], prompt_ref: str, reason: str, budget: Budget
     ) -> GeneratedAnswer:
+        logger.warning("answer.degraded", generator=self.name, reason=reason, tokens=budget.tokens_used)
         answer = self._fallback.generate(question, chunks)
         answer.prompt = prompt_ref
         answer.meta = {**_usage(budget), "guard": reason}

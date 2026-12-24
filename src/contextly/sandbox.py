@@ -14,7 +14,6 @@ process is not swept and must be dropped by hand.
 from __future__ import annotations
 
 import json
-import logging
 import os
 import shutil
 import threading
@@ -26,8 +25,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from contextly.config import Settings
+from contextly.logs import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DEFAULT_ROOT = Path(".sandboxes")
 MANIFEST = "sandbox.json"
@@ -95,7 +95,7 @@ def sweep(root: Path = DEFAULT_ROOT, clock: Callable[[], float] = time.time) -> 
         if expires <= now:
             shutil.rmtree(folder, ignore_errors=True)
             removed.append(folder.name)
-            logger.info("sandbox %s expired and was removed", folder.name)
+            logger.info("sandbox.expired", sandbox=folder.name)
     return removed
 
 

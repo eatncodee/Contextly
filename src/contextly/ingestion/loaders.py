@@ -18,6 +18,11 @@ class UnsupportedFileType(ValueError):
     pass
 
 
+def document_id(source: str) -> str:
+    """Stable id for a source name. Logs carry this instead of the filename."""
+    return sha256_text(source)[:16]
+
+
 def file_type_for(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".markdown":
@@ -47,7 +52,7 @@ def load_bytes(filename: str, content: bytes) -> LoadedDocument:
     source = Path(filename).name
     return LoadedDocument(
         source=source,
-        doc_id=sha256_text(source)[:16],
+        doc_id=document_id(source),
         file_type=kind,
         pages=pages,
     )
@@ -58,7 +63,7 @@ def load_document(path: Path, source: str | None = None) -> LoadedDocument:
     source_name = source or path.name
     return LoadedDocument(
         source=source_name,
-        doc_id=sha256_text(source_name)[:16],
+        doc_id=document_id(source_name),
         file_type=document.file_type,
         pages=document.pages,
     )

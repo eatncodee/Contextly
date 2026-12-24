@@ -20,6 +20,10 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from contextly.logs import get_logger
+
+logger = get_logger(__name__)
+
 
 class TransientError(RuntimeError):
     """A failure worth retrying: rate limit, timeout, or 5xx."""
@@ -119,6 +123,9 @@ class CircuitBreaker:
             trial = state == "half-open"
             if trial:
                 self._trial_in_flight = True
+        if trial:
+            logger.info("breaker.half_open")
+        opened = False
         try:
             result = fn()
         except BaseException as exc:
@@ -127,15 +134,20 @@ class CircuitBreaker:
                 if self._counts(exc):
                     self._failures += 1
                     if self._failures >= self.failure_threshold or trial:
+                        opened = self._opened_at is None or trial
                         self._opened_at = self._clock()
                 elif trial:
                     self._opened_at = None
                     self._failures = 0
+            if opened:
+                logger.warning("breaker.opened", error_type=type(exc).__name__)
             raise
         with self._lock:
             self._trial_in_flight = False
             self._failures = 0
             self._opened_at = None
+        if trial:
+            logger.info("breaker.closed")
         return result
 
 

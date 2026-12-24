@@ -97,6 +97,8 @@ class Settings:
     semantic_breakpoint_percentile: int = 80
     agentic_propositions: str = "sentences"
     query_log_path: Path | None = None
+    log_level: str | None = None
+    log_format: str = "text"
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
@@ -145,6 +147,8 @@ class Settings:
             agentic_propositions=os.getenv("AGENTIC_PROPOSITIONS", "sentences").strip().lower()
             or "sentences",
             query_log_path=Path(os.environ["QUERY_LOG_PATH"]) if os.getenv("QUERY_LOG_PATH") else None,
+            log_level=_env_text("LOG_LEVEL"),
+            log_format=_env_text("LOG_FORMAT") or "text",
             langfuse_public_key=os.getenv("LANGFUSE_PUBLIC_KEY") or None,
             langfuse_secret_key=os.getenv("LANGFUSE_SECRET_KEY") or None,
             langfuse_host=os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com"),

@@ -544,8 +544,38 @@ cost), `timings_ms` per stage, `candidates`, and `warnings`. The audit
 record (`observability.build_record`, written to `QUERY_LOG_PATH` and, when
 configured, Langfuse) lists every returned chunk with rank, dense
 similarity, retriever signals (`dense`, `bm25`, `rrf`, `cross_encoder`),
-rerank score, and `used_in_answer`. A one-line summary is logged per query.
-The HTTP API echoes or creates `X-Request-ID` and uses it as the query id.
+rerank score, and `used_in_answer`. The HTTP API creates an `X-Request-ID`, or
+keeps the caller's when it matches `[A-Za-z0-9._-]{1,64}`, and uses it as the
+query id.
+
+### Logs
+
+`contextly.logs` configures one stderr handler for the whole process, so
+command output on stdout stays parseable. `LOG_FORMAT` is `text` or `json`
+(the Docker image sets `json`). `LOG_LEVEL` defaults to `INFO` for `serve` and
+`WARNING` for other commands. Libraries log at `WARNING` and above.
+
+A line is one named event plus facts, and carries `request_id`, `tenant`, or
+`run_id` from the surrounding `log_context`.
+
+| Event | When |
+| --- | --- |
+| `http.request`, `http.failed` | Each request with route template, status, duration, and rejection `reason`. `/health` and `/static` successes are DEBUG. |
+| `ingest.finished`, `ingest.failed` | Each file, with load, chunk, embed, and write time |
+| `query.finished` | Each query, with stage times, guard outcome, and top score |
+| `answer.degraded`, `answer.model_failed`, `llm.retry` | The model path retried or fell back |
+| `breaker.opened`, `breaker.half_open`, `breaker.closed` | Circuit changes |
+| `agent.finished`, `agent.tool_failed`, `agent.planner_failed` | Agent runs |
+| `app.ready`, `index.reset`, `source.deleted`, `sandbox.expired`, `auth.disabled` | Lifecycle |
+
+Logs never hold questions, answers, document text, filenames, API keys, or
+connection strings. A document appears as `doc_id`, a hash of its source name.
+An exception is written as its type, numeric codes, and code locations without
+its message, because messages often quote the data that caused them. Field
+names come from `logs.FIELDS`; `tests/test_logs.py` parses every log call in
+`src/` against it and runs the API and agent with a marker word that must not
+appear in the output. The opt-in audit log above is the only place query
+contents are written.
 
 ## Tenancy, access control, and freshness
 
@@ -614,6 +644,7 @@ gate.py         CI regression gate against the committed baseline.
 agent/          LangGraph research agent, planner, SQLite memory, agent eval.
 security.py     Principals, API keys, tenant scoping.
 sandbox.py      Disposable index environments with a TTL.
+logs.py         Structured events, log context, redaction.
 resilience.py   Retry, circuit breaker, budget, token bucket.
     |
 indexing/       Embeddings, filters, and the Chroma or pgvector adapter.

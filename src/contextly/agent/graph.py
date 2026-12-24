@@ -12,7 +12,7 @@ persisted so an interrupted run can be inspected.
 
 from __future__ import annotations
 
-import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import TypedDict
@@ -22,9 +22,10 @@ from contextly.agent.planner import Planner
 from contextly.app import ProductionRAG
 from contextly.domain import Citation
 from contextly.generation.generator import NO_INFORMATION, declines
+from contextly.logs import get_logger, log_context
 from contextly.security import ANONYMOUS, Principal
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class Finding(TypedDict):
@@ -98,7 +99,17 @@ class ResearchAgent:
         run_id = uuid.uuid4().hex[:12]
         thread = thread_id or uuid.uuid4().hex[:12]
         state: AgentState = {"run_id": run_id, "thread_id": thread, "message": message, "trace": [], "principal": principal}
-        final = self.graph.invoke(state)
+        started = time.perf_counter()
+        with log_context(run_id=run_id, tenant=principal.tenant):
+            final = self.graph.invoke(state)
+            logger.info(
+                "agent.finished",
+                questions=len(final.get("questions", [])),
+                refused=declines(final.get("answer", NO_INFORMATION)),
+                reason=final.get("stopped", "") or "complete",
+                tokens=final.get("tokens", 0),
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            )
         by_id = {citation["chunk_id"]: citation for citation in final.get("citations", [])}
         return AgentAnswer(
             run_id=run_id,
@@ -134,7 +145,7 @@ class ResearchAgent:
             finding["citations"] = [citation.as_dict() for citation in result.citations]
             finding["tokens"] = int(result.pipeline.get("tokens", "0") or 0)
         except Exception as exc:
-            logger.exception("agent tool call failed for %r", question)
+            logger.exception("agent.tool_failed")
             finding["error"] = f"{type(exc).__name__}: {exc}"
         trace = [*state["trace"], f"research: {question!r} -> {'refused' if finding['refused'] else 'answered'}"
                  + (f" ({finding['error']})" if finding["error"] else "")]
