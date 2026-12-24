@@ -247,10 +247,10 @@ class _WorkerQueue(Queue):
 
 class _IngestWorker(Worker):
     upload_dir: Path
-    stopping = False
+    stopping = False  # on the class, because `run_worker` builds a new worker after an outage
 
     def request_stop(self, signum: Any, frame: Any) -> None:
-        self.stopping = True  # RQ's own flag stays unset when the worker is idle
+        _IngestWorker.stopping = True  # RQ's own flag stays unset when the worker is idle
         super().request_stop(signum, frame)
 
     def set_shutdown_requested_date(self) -> None:
@@ -381,16 +381,15 @@ def run_worker(settings: Settings, burst: bool = False) -> None:
     logger.info("worker.started", store="pgvector", chunker=settings.chunker, embedder=settings.resolved_embedding_provider())
     # RQ's loop also returns when it loses Redis, and only a signal should end this process.
     while True:
-        worker = _build_worker(settings)
         try:
-            worker.work(burst=burst, with_scheduler=True, logging_level="WARNING")
+            _build_worker(settings).work(burst=burst, with_scheduler=True, logging_level="WARNING")
         except RedisError as exc:
             if burst:
                 raise
             logger.warning("worker.redis_unavailable", error_type=type(exc).__name__)
         except StopRequested:
             break
-        if burst or worker.stopping:
+        if burst or _IngestWorker.stopping:
             break
         try:
             time.sleep(RECONNECT_SECONDS)
