@@ -77,6 +77,7 @@ class Settings:
     rate_limit_per_minute: int = 60
     max_upload_bytes: int = 20_000_000
     job_queue: str = "local"
+    redis_url: str | None = None
     upload_dir: Path = Path(".contextly/uploads")
     max_queued_jobs: int = 200
     abstention: str = "none"
@@ -141,6 +142,7 @@ class Settings:
             rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 60),
             max_upload_bytes=_env_int("MAX_UPLOAD_BYTES", 20_000_000),
             job_queue=(_env_text("JOB_QUEUE") or "local").lower(),
+            redis_url=_env_text("REDIS_URL"),
             upload_dir=Path(_env_text("UPLOAD_DIR") or ".contextly/uploads"),
             max_queued_jobs=_env_int("MAX_QUEUED_JOBS", 200),
             abstain_threshold=float(os.getenv("ABSTAIN_THRESHOLD", "0") or 0),

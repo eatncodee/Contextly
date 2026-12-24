@@ -126,7 +126,9 @@ uv run contextly serve                                         # HTTP API + chat
 Model-written answers: copy `.env.example` to `.env`, set `GEMINI_API_KEY`,
 and use `--profile profiles/production-gemini.toml`. Set `LANGFUSE_PUBLIC_KEY`
 and `LANGFUSE_SECRET_KEY` to export a trace per query. Everything else runs
-offline. `docker compose up` runs the API against Postgres + pgvector.
+offline. `docker compose up` runs the API, two
+ingest workers, Redis, and Postgres + pgvector. Uploads answer 202 at once and are indexed
+in the background; `GET /jobs/{id}` reports the result.
 
 After syncing extras, run commands with `uv run --no-sync`; a plain `uv run`
 re-syncs and drops the extras.

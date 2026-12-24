@@ -51,7 +51,7 @@ Dependencies point downward. Do not import a layer from a layer below it.
 ## Commands
 
 ```bash
-uv sync --extra local --extra agent   # add --extra monitoring for RAGAS + Langfuse
+uv sync --extra local --extra agent --extra queue   # add --extra monitoring for RAGAS + Langfuse
 uv run ruff check src tests
 uv run mypy
 uv run pytest
@@ -59,6 +59,7 @@ uv run contextly ingest examples/corpus
 uv run contextly query "How long do customers have to request a refund?"
 uv run contextly eval examples/eval_set.json
 uv run contextly golden-check
+uv run contextly worker   # JOB_QUEUE=redis
 uv run contextly bench profiles/ladder/*.toml
 uv run contextly gate
 uv run contextly ask "What is a DaemonSet? How do I limit it to some nodes?"
@@ -107,3 +108,8 @@ is present.
   reconnect. Checked by `tests/indexing/test_pgvector_reconnect.py`.
 - Two API keys can share a name. Identify a caller by `Principal.key_digest`,
   never by `key_id`. Checked by `tests/interfaces/test_jobs_api.py`.
+- RQ's defaults left a dead worker's job waiting for over 7 minutes, because
+  idle workers look for lost jobs only when they wake. The timings in
+  `jobs/redis_queue.py` depend on each other. Checked by
+  `test_a_dead_workers_job_restarts_within_three_minutes`; also run
+  `scripts/crash_test.py` after changing them.

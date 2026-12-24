@@ -19,7 +19,7 @@ UNRELATED = {
     "top_k", "candidate_k", "hnsw_space", "hnsw_m", "hnsw_construction_ef", "hnsw_search_ef", "rerank_semantic_weight",
     "rerank_bm25_weight", "rerank_section_weight", "mmr_lambda", "query_rewrite", "retriever", "reranker", "generator",
     "answer_prompt", "rewrite_prompt", "rrf_k", "embedding_cache_path", "agent_planner", "agent_max_steps",
-    "agent_memory_path", "stale_after_days", "api_keys_file", "rate_limit_per_minute", "max_upload_bytes", "job_queue",
+    "agent_memory_path", "stale_after_days", "api_keys_file", "rate_limit_per_minute", "max_upload_bytes", "job_queue", "redis_url",
     "upload_dir", "max_queued_jobs", "abstention", "abstain_threshold", "llm_timeout_s", "llm_max_attempts",
     "breaker_failures", "breaker_reset_s", "max_output_tokens", "max_request_tokens", "max_request_cost_usd",
     "input_cost_per_mtok", "output_cost_per_mtok", "cross_encoder_model", "model_cache_dir", "profile", "query_log_path",

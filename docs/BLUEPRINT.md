@@ -349,6 +349,30 @@ rest; a job still running after 30 seconds is abandoned. Uploads wait in
 `UPLOAD_DIR` under a fixed name and are deleted when their job ends. If the
 server is killed, they stay until it next starts at least a day later. The CLI `ingest` command does not use the queue.
 
+`JOB_QUEUE=redis` hands uploads to `contextly worker` processes through RQ. It
+needs `REDIS_URL`, pgvector, and an `UPLOAD_DIR` that the API and the workers
+share. `docker compose up` starts it with two workers; `INGEST_WORKERS` sets
+the number.
+
+- Redis holds the job record, filename included, but never the document or an
+  error message. Payloads are JSON, not pickle, so writing to Redis does not
+  let anyone run code in a worker. Compose does not publish the Redis port.
+- Each job runs in its own child process with a 10-minute limit. A crashed
+  child is retried after the first delay. A job past the limit fails with
+  `timeout`.
+- When a whole worker dies, an idle worker restarts its job within 3 minutes.
+  If every worker is busy, that waits until one finishes a job. A job lost on
+  all four attempts fails with `worker_lost`.
+- SIGTERM lets a worker finish its job first. Compose allows 2 minutes.
+- While Redis is down, uploads and job status answer 503, and queries and
+  `/health` keep working. Redis writes every accepted upload to disk, so jobs
+  survive a restart.
+- Finished jobs can be read for 7 days.
+
+`scripts/crash_test.py` uploads two versions of 100 documents while it kills
+workers at random. It passes only if every job finishes and each document holds
+exactly its latest version.
+
 ## Phase 2 — generation
 
 ### Metadata filtering

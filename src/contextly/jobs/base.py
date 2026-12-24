@@ -105,4 +105,9 @@ JOB_QUEUES: Registry[JobQueue] = Registry("job queue")
 def build_job_queue(settings: Settings, execute: Execute) -> JobQueue:
     from contextly.jobs import local  # noqa: F401 - registers itself
 
+    if settings.job_queue == "redis":
+        try:
+            from contextly.jobs import redis_queue  # noqa: F401 - registers itself
+        except ImportError as exc:
+            raise ImportError("JOB_QUEUE=redis needs `uv sync --extra queue`") from exc
     return JOB_QUEUES.build(settings.job_queue, settings, execute)
