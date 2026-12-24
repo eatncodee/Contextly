@@ -18,9 +18,9 @@ from pydantic import BaseModel
 
 from contextly.app import ProductionRAG
 from contextly.config import Settings
+from contextly.indexing.base import SourceForbidden
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
-from contextly.ingestion.pipeline import SourceForbidden
 from contextly.logs import bind, get_logger, log_context
 from contextly.resilience import TokenBucket
 from contextly.security import KeyRing, Principal
@@ -160,6 +160,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "embedding_provider": report.embedding_provider,
             "tenant": report.tenant,
             "failed": report.failed,
+            "superseded": report.superseded,
         }
 
     @app.post("/query")

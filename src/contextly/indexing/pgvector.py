@@ -8,6 +8,7 @@ nearest-neighbor probe.
 
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from psycopg.types.json import Json
 
 from contextly.config import Settings
 from contextly.domain import Chunk, RetrievedChunk
-from contextly.indexing.base import IndexMismatch
+from contextly.indexing.base import IndexMismatch, SourceForbidden, SourceState, WriteOutcome
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
 
@@ -52,114 +53,133 @@ class PgVectorStore:
             ) from exc
 
     def _open_collection(self) -> None:
-        with self._lock:
-            from pgvector.psycopg import register_vector
+        # `IF NOT EXISTS` is not safe against another process creating the same
+        # object, and the API and its workers start together on an empty database.
+        with self._lock, self._conn.transaction():
+            self._conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('contextly:open', 0))")
+            self._open_collection_locked()
 
-            try:
-                self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-            except Exception as exc:
-                raise RuntimeError(
-                    "Postgres refused CREATE EXTENSION vector. "
-                    "Install pgvector and allow the extension on this database."
-                ) from exc
-            register_vector(self._conn)
-            row = self._conn.execute(
-                "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
-            ).fetchone()
-            self._iterative_scan = _version(row[0] if row else "0") >= (0, 8)
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS contextly_revisions (
-                    name TEXT PRIMARY KEY,
-                    revision BIGINT NOT NULL
-                )
-                """
+    def _open_collection_locked(self) -> None:
+        from pgvector.psycopg import register_vector
+
+        try:
+            self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        except Exception as exc:
+            raise RuntimeError(
+                "Postgres refused CREATE EXTENSION vector. "
+                "Install pgvector and allow the extension on this database."
+            ) from exc
+        register_vector(self._conn)
+        row = self._conn.execute(
+            "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+        ).fetchone()
+        self._iterative_scan = _version(row[0] if row else "0") >= (0, 8)
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS contextly_revisions (
+                name TEXT PRIMARY KEY,
+                revision BIGINT NOT NULL
             )
-            self._conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS contextly_collections (
-                    name TEXT PRIMARY KEY,
-                    embedding_provider TEXT NOT NULL,
-                    embedding_dim INTEGER NOT NULL,
-                    ann_space TEXT NOT NULL,
-                    ann_m INTEGER NOT NULL,
-                    ann_construction_ef INTEGER NOT NULL,
-                    ann_search_ef INTEGER NOT NULL
-                )
-                """
+            """
+        )
+        self._conn.execute("CREATE SEQUENCE IF NOT EXISTS contextly_source_versions")
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS contextly_sources (
+                collection TEXT NOT NULL,
+                tenant TEXT NOT NULL,
+                source TEXT NOT NULL,
+                version BIGINT NOT NULL,
+                fingerprint TEXT NOT NULL,
+                PRIMARY KEY (collection, tenant, source)
             )
-            row = self._conn.execute(
-                """
-                SELECT embedding_provider, embedding_dim, ann_space, ann_m,
-                       ann_construction_ef, ann_search_ef
-                FROM contextly_collections
-                WHERE name = %s
-                """,
-                (self._table,),
-            ).fetchone()
-            if row is None:
-                if _table_exists(self._conn, self._table):
-                    raise IndexMismatch(
-                        f"Collection '{self.settings.collection_name}' has a table "
-                        "without index metadata. Reset it before ingesting."
-                    )
-                dim = int(self.embedder.dim)
-                m = int(self.settings.hnsw_m)
-                construction_ef = int(self.settings.hnsw_construction_ef)
-                self._conn.execute(
-                    sql.SQL(
-                        f"""
-                        CREATE TABLE {{}} (
-                            id TEXT PRIMARY KEY,
-                            document TEXT NOT NULL,
-                            embedding vector({dim}) NOT NULL,
-                            metadata JSONB NOT NULL
-                        )
-                        """
-                    ).format(sql.Identifier(self._table))
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS contextly_collections (
+                name TEXT PRIMARY KEY,
+                embedding_provider TEXT NOT NULL,
+                embedding_dim INTEGER NOT NULL,
+                ann_space TEXT NOT NULL,
+                ann_m INTEGER NOT NULL,
+                ann_construction_ef INTEGER NOT NULL,
+                ann_search_ef INTEGER NOT NULL
+            )
+            """
+        )
+        row = self._conn.execute(
+            """
+            SELECT embedding_provider, embedding_dim, ann_space, ann_m,
+                   ann_construction_ef, ann_search_ef
+            FROM contextly_collections
+            WHERE name = %s
+            """,
+            (self._table,),
+        ).fetchone()
+        if row is None:
+            if _table_exists(self._conn, self._table):
+                raise IndexMismatch(
+                    f"Collection '{self.settings.collection_name}' has a table "
+                    "without index metadata. Reset it before ingesting."
                 )
-                self._conn.execute(
-                    sql.SQL(
-                        f"""
-                        CREATE INDEX {{}} ON {{}}
-                        USING hnsw (embedding vector_cosine_ops)
-                        WITH (m = {m}, ef_construction = {construction_ef})
-                        """
-                    ).format(
-                        sql.Identifier(_index_name(self._table)),
-                        sql.Identifier(self._table),
+            dim = int(self.embedder.dim)
+            m = int(self.settings.hnsw_m)
+            construction_ef = int(self.settings.hnsw_construction_ef)
+            self._conn.execute(
+                sql.SQL(
+                    f"""
+                    CREATE TABLE {{}} (
+                        id TEXT PRIMARY KEY,
+                        document TEXT NOT NULL,
+                        embedding vector({dim}) NOT NULL,
+                        metadata JSONB NOT NULL
                     )
-                )
-                self._conn.execute(
                     """
-                    INSERT INTO contextly_collections (
-                        name, embedding_provider, embedding_dim, ann_space,
-                        ann_m, ann_construction_ef, ann_search_ef
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        self._table,
-                        self.embedder.name,
-                        self.embedder.dim,
-                        self.settings.hnsw_space,
-                        self.settings.hnsw_m,
-                        self.settings.hnsw_construction_ef,
-                        self.settings.hnsw_search_ef,
-                    ),
+                ).format(sql.Identifier(self._table))
+            )
+            self._conn.execute(
+                sql.SQL(
+                    f"""
+                    CREATE INDEX {{}} ON {{}}
+                    USING hnsw (embedding vector_cosine_ops)
+                    WITH (m = {m}, ef_construction = {construction_ef})
+                    """
+                ).format(
+                    sql.Identifier(_index_name(self._table)),
+                    sql.Identifier(self._table),
                 )
-                return
-            provider, width = row[0], row[1]
-            if provider != self.embedder.name:
-                raise IndexMismatch(
-                    f"Collection '{self.settings.collection_name}' was built with "
-                    f"embedder '{provider}', not '{self.embedder.name}'. "
-                    "Use a new collection or re-ingest."
-                )
-            if int(width) != self.embedder.dim:
-                raise IndexMismatch(
-                    f"Collection '{self.settings.collection_name}' has embedding "
-                    f"dim {width}, not {self.embedder.dim}."
-                )
+            )
+            self._conn.execute(
+                """
+                INSERT INTO contextly_collections (
+                    name, embedding_provider, embedding_dim, ann_space,
+                    ann_m, ann_construction_ef, ann_search_ef
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    self._table,
+                    self.embedder.name,
+                    self.embedder.dim,
+                    self.settings.hnsw_space,
+                    self.settings.hnsw_m,
+                    self.settings.hnsw_construction_ef,
+                    self.settings.hnsw_search_ef,
+                ),
+            )
+            return
+        provider, width = row[0], row[1]
+        if provider != self.embedder.name:
+            raise IndexMismatch(
+                f"Collection '{self.settings.collection_name}' was built with "
+                f"embedder '{provider}', not '{self.embedder.name}'. "
+                "Use a new collection or re-ingest."
+            )
+        if int(width) != self.embedder.dim:
+            raise IndexMismatch(
+                f"Collection '{self.settings.collection_name}' has embedding "
+                f"dim {width}, not {self.embedder.dim}."
+            )
 
     def index_metadata(self) -> dict:
         with self._lock:
@@ -235,10 +255,15 @@ class PgVectorStore:
         return listed
 
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
-        if len(chunks) != len(embeddings):
-            raise ValueError("chunks and embeddings must be the same length")
         if not chunks:
             return
+        with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
+            self._insert(cursor, chunks, embeddings)
+            self._bump(cursor)
+
+    def _insert(self, cursor, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
+        if len(chunks) != len(embeddings):
+            raise ValueError("chunks and embeddings must be the same length")
         statement = sql.SQL(
             """
             INSERT INTO {} (id, document, embedding, metadata)
@@ -253,23 +278,115 @@ class PgVectorStore:
             (chunk.id, chunk.text, Vector(embedding), Json(chunk.metadata))
             for chunk, embedding in zip(chunks, embeddings, strict=True)
         ]
-        with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
+        if rows:
             cursor.executemany(statement, rows)
+
+    def next_version(self) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT nextval('contextly_source_versions')").fetchone()
+        assert row is not None
+        return int(row[0])
+
+    def source_state(self, source: str, tenant: str) -> SourceState | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT version, fingerprint FROM contextly_sources"
+                " WHERE collection = %s AND tenant = %s AND source = %s",
+                (self._table, tenant, source),
+            ).fetchone()
+        return SourceState(int(row[0]), str(row[1])) if row else None
+
+    def replace_source(
+        self,
+        source: str,
+        tenant: str,
+        chunks: list[Chunk],
+        embeddings: list[list[float]],
+        version: int,
+        fingerprint: str = "",
+        writer_groups: tuple[str, ...] | None = None,
+    ) -> WriteOutcome:
+        with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
+            self._lock_source(cursor, source, tenant)
+            owned = MetadataFilter(source=source, tenant=tenant)
+            if writer_groups is not None:
+                visible = MetadataFilter(source=source, tenant=tenant, groups=writer_groups)
+                if self._matching(cursor, owned) > self._matching(cursor, visible):
+                    raise SourceForbidden(f"{source} exists with an ACL you cannot read")
+            cursor.execute(
+                "SELECT version FROM contextly_sources WHERE collection = %s AND tenant = %s AND source = %s",
+                (self._table, tenant, source),
+            )
+            row = cursor.fetchone()
+            if row is not None and int(row[0]) > version:
+                return "superseded"
+            self._delete(cursor, owned)
+            self._insert(cursor, chunks, embeddings)
+            self._record_source(cursor, source, tenant, version, fingerprint)
             self._bump(cursor)
+        return "indexed"
 
     def delete_source(
         self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
     ) -> int:
-        where_sql, params = MetadataFilter(source=source, tenant=tenant, groups=groups).to_sql()
-        with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
-            self._bump(cursor)
-            cursor.execute(
-                sql.SQL("DELETE FROM {} WHERE {}").format(
-                    sql.Identifier(self._table), sql.SQL(where_sql)
-                ),
-                params,
-            )
-            return max(cursor.rowcount, 0)
+        with self._lock:
+            tenants = [tenant] if tenant is not None else self._tenants_of(source)
+            deleted = 0
+            for owner in tenants:
+                with self._conn.transaction(), self._conn.cursor() as cursor:
+                    self._lock_source(cursor, source, owner)
+                    removed = self._delete(cursor, MetadataFilter(source=source, tenant=owner, groups=groups))
+                    if removed:
+                        # Taken under the lock, so it is later than any upload already accepted.
+                        cursor.execute("SELECT nextval('contextly_source_versions')")
+                        row = cursor.fetchone()
+                        assert row is not None
+                        self._record_source(cursor, source, owner, int(row[0]), "")
+                        self._bump(cursor)
+                    deleted += removed
+            return deleted
+
+    def _tenants_of(self, source: str) -> list[str]:
+        rows = self._conn.execute(
+            sql.SQL(
+                "SELECT DISTINCT metadata->>'tenant_id' FROM {} WHERE metadata->>'source' = %s"
+                " AND metadata->>'tenant_id' IS NOT NULL ORDER BY 1"
+            ).format(sql.Identifier(self._table)),
+            (source,),
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def _lock_source(self, cursor, source: str, tenant: str) -> None:
+        """Hold this source until the transaction ends, across every process on the database."""
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            ("contextly:source:" + json.dumps([self._table, tenant, source]),),
+        )
+
+    def _matching(self, cursor, filters: MetadataFilter) -> int:
+        where_sql, params = filters.to_sql()
+        cursor.execute(
+            sql.SQL("SELECT COUNT(*) FROM {} WHERE {}").format(sql.Identifier(self._table), sql.SQL(where_sql)), params
+        )
+        return int(cursor.fetchone()[0])
+
+    def _delete(self, cursor, filters: MetadataFilter) -> int:
+        where_sql, params = filters.to_sql()
+        cursor.execute(
+            sql.SQL("DELETE FROM {} WHERE {}").format(sql.Identifier(self._table), sql.SQL(where_sql)), params
+        )
+        return max(cursor.rowcount, 0)
+
+    def _record_source(self, cursor, source: str, tenant: str, version: int, fingerprint: str) -> None:
+        cursor.execute(
+            """
+            INSERT INTO contextly_sources (collection, tenant, source, version, fingerprint)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (collection, tenant, source) DO UPDATE
+            SET version = EXCLUDED.version, fingerprint = EXCLUDED.fingerprint
+            """,
+            (self._table, tenant, source, version, fingerprint),
+        )
 
     def revision(self) -> int:
         with self._lock:
@@ -295,6 +412,7 @@ class PgVectorStore:
                 "DELETE FROM contextly_collections WHERE name = %s",
                 (self._table,),
             )
+            self._conn.execute("DELETE FROM contextly_sources WHERE collection = %s", (self._table,))
             with self._conn.cursor() as cursor:
                 self._bump(cursor)
             self._conn.close()

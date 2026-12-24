@@ -7,8 +7,9 @@ width does not match the collection.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from contextly.config import Settings
 from contextly.domain import Chunk, RetrievedChunk
@@ -18,6 +19,21 @@ from contextly.indexing.filters import MetadataFilter
 
 class IndexMismatch(RuntimeError):
     pass
+
+
+class SourceForbidden(PermissionError):
+    """The tenant holds chunks of this source that the writer cannot read."""
+
+
+type WriteOutcome = Literal["indexed", "superseded"]
+
+
+@dataclass(frozen=True)
+class SourceState:
+    """What the index holds for one source: the version that wrote it, and that write's fingerprint."""
+
+    version: int
+    fingerprint: str
 
 
 class VectorIndex(Protocol):
@@ -38,7 +54,36 @@ class VectorIndex(Protocol):
     def delete_source(
         self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
     ) -> int:
-        """Delete a source's chunks visible to `tenant`/`groups`. Returns the count removed."""
+        """Delete a source's chunks visible to `tenant`/`groups`. Returns the count removed.
+
+        A delete that removes something takes a new version, so an upload
+        accepted before it cannot bring the document back.
+        """
+        ...
+
+    def next_version(self) -> int:
+        """A number larger than every earlier one, taken when an upload is accepted."""
+        ...
+
+    def source_state(self, source: str, tenant: str) -> SourceState | None:
+        ...
+
+    def replace_source(
+        self,
+        source: str,
+        tenant: str,
+        chunks: list[Chunk],
+        embeddings: list[list[float]],
+        version: int,
+        fingerprint: str = "",
+        writer_groups: tuple[str, ...] | None = None,
+    ) -> WriteOutcome:
+        """Swap a source's chunks for `chunks`, unless a later version or delete already won.
+
+        With `writer_groups`, a source whose current chunks the writer cannot
+        all read raises `SourceForbidden`. The check and the swap are one step,
+        so nothing can change the ACL in between.
+        """
         ...
 
     def reset(self) -> Path:

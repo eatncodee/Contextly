@@ -15,7 +15,9 @@ whenever behavior changes.
   `WHERE`) before the ANN probe, never as a Python loop afterward.
 - **One embedder per collection.** The store raises `IndexMismatch` when the
   embedding provider or dimension differs.
-- **Re-ingesting a source replaces its chunks.**
+- **Re-ingesting a source replaces its chunks** in one step, through
+  `VectorIndex.replace_source`. The upload accepted last wins, not the one that
+  finishes last.
 - **Offline must work.** Ingest, query, the deterministic metrics, and the
   test suite run with no API key.
 - **New strategies go behind a port.** Register an implementation by name;
@@ -87,3 +89,7 @@ is present.
   with a literal event and fields from `logs.FIELDS`; never add a field that
   can hold user content. Checked by `tests/test_logs.py` and ruff `T20`, `LOG`,
   `G`, `BLE`, `S110`.
+- Replacing a document was a delete and then an insert, so a crash lost it, and
+  its lock worked in one process only (INC-005). Keep atomicity and ordering in
+  the store, never in a Python lock around it. Checked by
+  `tests/indexing/test_source_versions.py`.

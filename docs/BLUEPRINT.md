@@ -290,6 +290,22 @@ A collection still records `embedding_provider` and `embedding_dim`.
 writes a temporary collection name and drops it, including on pgvector, so
 a metric run does not replace the caller's documents.
 
+### Replacing a source
+
+`replace_source` is the only way ingestion writes. It checks that the writer
+can read the current chunks, removes them, and writes the new ones as one step.
+On pgvector that is one transaction under an advisory lock on (collection,
+tenant, source), so it holds across processes and a crash keeps the old
+version. Chroma has no transactions: it adds the new chunks before removing
+the old ones, and supports one writing process.
+
+`next_version()` orders writes by when they were accepted, not by when they
+finish. The store remembers the version and content fingerprint of each source
+(`contextly_sources` on pgvector, memory on Chroma). A write older than the
+remembered version returns `superseded` and changes nothing. A delete that
+removes chunks takes a new version, so an ingest accepted before the delete
+cannot bring the document back. A delete that removes nothing takes none.
+
 ## Phase 2 — generation
 
 ### Metadata filtering

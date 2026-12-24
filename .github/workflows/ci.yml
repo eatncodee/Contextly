@@ -54,10 +54,10 @@ jobs:
         run: uv run --no-sync contextly golden-check
       - name: Tests
         run: uv run --no-sync pytest -m "not network"
-      - name: Pgvector tests
+      - name: Postgres tests
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/contextly_test
-        run: uv run --no-sync pytest tests/indexing/test_pgvector.py
+        run: uv run --no-sync pytest tests/indexing
 
   quality-gate:
     needs: checks

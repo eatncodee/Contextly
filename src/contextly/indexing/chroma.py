@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import os
 import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -12,9 +13,13 @@ import chromadb
 
 from contextly.config import Settings
 from contextly.domain import Chunk, RetrievedChunk
-from contextly.indexing.base import IndexMismatch
+from contextly.indexing.base import IndexMismatch, SourceForbidden, SourceState, WriteOutcome
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
+
+# Chroma has no transactions, so every write in this process takes one lock.
+# Several processes writing one Chroma directory is not supported; use pgvector.
+_WRITES = threading.RLock()
 
 
 class ChromaStore:
@@ -23,6 +28,9 @@ class ChromaStore:
         self.embedder = embedder
         self._client: Any = None
         self._collection: Any = None
+        # In memory only: a queue in this process does not outlive it either.
+        self._version = 0
+        self._sources: dict[tuple[str, str], SourceState] = {}
         self._connect()
 
     def _connect(self) -> None:
@@ -165,16 +173,58 @@ class ChromaStore:
         self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
     ) -> int:
         where = MetadataFilter(source=source, tenant=tenant, groups=groups).to_where()
-        existing = self.collection.get(where=where)
-        ids = existing.get("ids") or []
-        if ids:
-            self.collection.delete(ids=ids)
-            self._bump()
-        return len(ids)
+        with _WRITES:
+            existing = self.collection.get(where=where, include=["metadatas"])
+            ids = existing.get("ids") or []
+            if ids:
+                self.collection.delete(ids=ids)
+                self._bump()
+                state = SourceState(self.next_version(), "")
+                for meta in existing.get("metadatas") or []:
+                    self._sources[(str((meta or {}).get("tenant_id") or ""), source)] = state
+            return len(ids)
+
+    def next_version(self) -> int:
+        with _WRITES:
+            self._version += 1
+            return self._version
+
+    def source_state(self, source: str, tenant: str) -> SourceState | None:
+        return self._sources.get((tenant, source))
+
+    def replace_source(
+        self,
+        source: str,
+        tenant: str,
+        chunks: list[Chunk],
+        embeddings: list[list[float]],
+        version: int,
+        fingerprint: str = "",
+        writer_groups: tuple[str, ...] | None = None,
+    ) -> WriteOutcome:
+        with _WRITES:
+            owned = MetadataFilter(source=source, tenant=tenant)
+            existing = set(self.collection.get(where=owned.to_where(), include=[]).get("ids") or [])
+            if writer_groups is not None and existing:
+                visible = MetadataFilter(source=source, tenant=tenant, groups=writer_groups)
+                if len(existing) > len(self.collection.get(where=visible.to_where(), include=[]).get("ids") or []):
+                    raise SourceForbidden(f"{source} exists with an ACL you cannot read")
+            current = self._sources.get((tenant, source))
+            if current is not None and current.version > version:
+                return "superseded"
+            # New chunks first: a crash in between leaves the document searchable.
+            self.upsert(chunks, embeddings)
+            stale = existing - {chunk.id for chunk in chunks}
+            if stale:
+                self.collection.delete(ids=sorted(stale))
+                self._bump()
+            self._sources[(tenant, source)] = SourceState(version, fingerprint)
+            return "indexed"
 
     def reset(self) -> Path:
         """Delete the on-disk Chroma directory. The next call reopens an empty HNSW index."""
         path = Path(self.settings.chroma_path)
+        self._sources.clear()
         self._client = None
         self._collection = None
         _release_chroma_clients()

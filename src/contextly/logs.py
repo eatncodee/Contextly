@@ -48,6 +48,7 @@ FIELDS = frozenset(
         "keys",
         "load_ms",
         "method",
+        "outcome",
         "pages",
         "planner",
         "profile",
