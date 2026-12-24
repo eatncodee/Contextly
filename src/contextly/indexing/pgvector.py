@@ -57,11 +57,15 @@ class PgVectorStore:
             ) from None  # psycopg quotes a malformed URL, password included
 
     def _open_collection(self) -> None:
+        from pgvector.psycopg import register_vector
+
         # `IF NOT EXISTS` is not safe against another process creating the same
         # object, and the API and its workers start together on an empty database.
         with self._lock, self._conn.transaction():
             self._conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('contextly:open', 0))")
             self._open_collection_locked()
+        # After the commit: until then only `_conn` can see a newly created extension.
+        register_vector(self._write_conn)
 
     def _open_collection_locked(self) -> None:
         from pgvector.psycopg import register_vector
@@ -74,7 +78,6 @@ class PgVectorStore:
                 "Install pgvector and allow the extension on this database."
             ) from exc
         register_vector(self._conn)
-        register_vector(self._write_conn)
         row = self._conn.execute(
             "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
         ).fetchone()

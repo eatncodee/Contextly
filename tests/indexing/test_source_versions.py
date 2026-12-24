@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -180,6 +181,23 @@ def test_a_delete_without_a_name_deletes_nothing(store):
     store.replace_source("a.md", "acme", *_chunks("kept"), version=store.next_version())
     assert store.delete_source("", tenant="acme") == store.delete_source("") == 0
     assert _texts(store) == {"kept"}
+
+
+@needs_postgres
+def test_a_store_opens_on_an_empty_database(tmp_path):
+    """Other tests share a database that already has the extension, which hid a failure here."""
+    import psycopg
+
+    url, name = os.environ["DATABASE_URL"], f"empty_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}"')
+        try:
+            settings = replace(_settings("pgvector", tmp_path, "first"), database_url=url.rsplit("/", 1)[0] + f"/{name}")
+            store = open_store(settings, HashEmbedder())
+            assert store.replace_source("a.md", "acme", *_chunks("x"), version=store.next_version()) == "indexed"
+            assert store.count() == 2
+        finally:
+            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
 
 
 @needs_postgres
