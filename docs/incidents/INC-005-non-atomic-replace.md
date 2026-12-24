@@ -31,7 +31,12 @@ object at the same time.
   that every process shares.
 - Each upload and each delete takes a number from `next_version()`. A write
   with a lower number than the one recorded is reported as `superseded`.
-- Opening a collection runs in one transaction under an advisory lock.
+- A delete takes its number when it is requested, before it waits for anything.
+  The first version took it after the wait, so it discarded uploads accepted in
+  the meantime. Review caught this before release.
+- Opening and resetting a collection each run in one transaction.
+- Deleting a source with an empty name does nothing. It used to match every
+  document the caller could read.
 - Chroma has no transactions: it writes the new chunks before removing the old
   ones, and only one process may write to a Chroma directory.
 
