@@ -31,7 +31,7 @@ QUERIES = (
 
 
 def documents(corpus: Path, count: int, pages: int) -> list[tuple[str, bytes]]:
-    """`count` documents of `pages` corpus pages each, with unique text so no embedding is reused."""
+    """`count` documents of `pages` corpus pages each. Only the title is new in each run, so leave `EMBEDDING_CACHE_PATH` unset."""
     files = sorted(corpus.rglob("*.md"))
     run = uuid.uuid4().hex[:8]
     built = []
@@ -50,11 +50,14 @@ def upload(client: httpx.Client, name: str, body: bytes) -> dict:
     status = "failed" if payload.get("failed") else "succeeded"
     if response.status_code == 202:
         while True:
-            job = client.get(payload["status_url"]).raise_for_status().json()
-            status = job["status"]
+            polled = client.get(payload["status_url"])
+            if polled.status_code == 429:
+                time.sleep(1)
+                continue
+            status = polled.raise_for_status().json()["status"]
             if status in {"succeeded", "failed"}:
                 break
-            time.sleep(0.1)
+            time.sleep(0.2)
     return {"reply_ms": (replied - started) * 1000, "complete_ms": (time.perf_counter() - started) * 1000, "status": status}
 
 
