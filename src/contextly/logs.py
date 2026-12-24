@@ -6,8 +6,8 @@ passes facts as keywords, `logger.info("ingest.finished", doc_id=..., chunks=3)`
 it, across threads and tasks that copy the context.
 
 Privacy boundary: logs never hold a question, an answer, document text, a
-filename, an API key, or a connection string. This is enforced when a line is
-logged: a field outside `FIELDS` is dropped, a value that is not a short plain
+filename, an API key, or a connection string. Callers must not pass one, and a
+second line of defence applies when a line is logged: a field outside `FIELDS` is dropped, a value that is not a short plain
 token becomes `<redacted>`, and exceptions are written as type, safe codes, and
 code locations, because their messages routinely quote the data that caused
 them. Library messages are withheld for the same reason. The opt-in query
@@ -16,6 +16,7 @@ audit log (`observability.py`) is the only place query contents go.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -80,9 +81,9 @@ FORMATS = ("text", "json")
 REDACTED = "<redacted>"
 _ROOT = "contextly"
 _EVENT = re.compile(r"[a-z_]+\.[a-z_]+")
-_TOKEN = re.compile(r"[A-Za-z0-9._:/{}@+-]{0,128}")
-# A filename is a valid token, so the one field that stands for a document has its own shape.
-_SHAPES = {"doc_id": re.compile(r"[0-9a-f]{16}")}
+_TOKEN = re.compile(r"(?!.*://)[A-Za-z0-9._:/{}+-]{0,128}")
+# Filenames and keys are valid tokens, so the fields most likely to be handed one are narrower.
+_SHAPES = {"doc_id": re.compile(r"[0-9a-f]{16}"), "reason": re.compile(r"[A-Za-z_:-]{0,64}")}
 # Server lifecycle messages. Nothing in them comes from a request once WebSockets are off (see `serve`).
 _TRUSTED_LIBRARIES = frozenset({"uvicorn.error"})
 _context: ContextVar[dict[str, LogValue] | None] = ContextVar("contextly_log_context", default=None)
@@ -119,11 +120,16 @@ class EventLogger:
 
 
 def _safe(fields: dict[str, LogValue]) -> dict[str, LogValue]:
-    return {
-        name: REDACTED if isinstance(value, str) and not _SHAPES.get(name, _TOKEN).fullmatch(value) else value
-        for name, value in fields.items()
-        if name in FIELDS
-    }
+    return {name: _safe_value(name, value) for name, value in fields.items() if name in FIELDS}
+
+
+def _safe_value(name: str, value: LogValue) -> LogValue:
+    if not isinstance(value, str) or _SHAPES.get(name, _TOKEN).fullmatch(value):
+        return value
+    if name == "tenant":
+        # Any string is a legal tenant name, and operators need to tell tenants apart.
+        return "sha256:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:12]
+    return REDACTED
 
 
 def get_logger(name: str) -> EventLogger:
@@ -177,7 +183,15 @@ def configure_logging(level: str = "INFO", fmt: str = "text", stream: TextIO | N
     root.addHandler(handler)
     root.setLevel(logging.WARNING)
     logging.getLogger(_ROOT).setLevel(level)
+    # pypdf warns once per damaged object, so one small upload could write thousands of lines.
+    logging.getLogger("pypdf").setLevel(logging.CRITICAL)
+    logging.getLogger("uvicorn.error").addFilter(_no_websocket_advice)
     logging.getLogger("uvicorn").setLevel("INFO" if level == "DEBUG" else level)
+
+
+def _no_websocket_advice(record: logging.LogRecord) -> bool:
+    """Uvicorn suggests installing a WebSocket library on every upgrade request. They are off on purpose."""
+    return not str(record.msg).startswith("No supported WebSocket library")
 
 
 class JsonFormatter(logging.Formatter):

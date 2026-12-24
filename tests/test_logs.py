@@ -276,7 +276,10 @@ def test_unlisted_fields_and_free_text_are_removed_at_runtime(logs):
         logger.info("test.done", reason=f"no {CANARY}", doc_id=f"{CANARY}.pdf", answer=CANARY, chunks=3)
         logger.info(f"What is {CANARY}?")  # noqa: G004 - the mistake under test
     first, second = _events(logs)
-    assert (first["tenant"], first["reason"], first["doc_id"], first["chunks"]) == ("<redacted>",) * 3 + (3,)
+    assert (first["tenant"], first["reason"], first["doc_id"], first["chunks"]) == (
+        first["tenant"], "<redacted>", "<redacted>", 3,
+    )
+    assert first["tenant"].startswith("sha256:")
     assert second["event"] == "log.invalid_event"
     assert CANARY not in logs.getvalue()
 
@@ -342,3 +345,27 @@ def test_a_malformed_database_url_does_not_print_its_password(tmp_path):
     import traceback
 
     assert CANARY not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize("value", ["postgresql://admin:pw@db/x", "sk-live-abc123", "Q3-layoffs.pdf", "a b"])
+def test_a_reason_cannot_hold_a_url_key_or_filename(logs, value):
+    get_logger("contextly.test").info("test.done", reason=value, store=value.replace("Q3-layoffs.pdf", "x y"))
+    assert _events(logs)[0]["reason"] == "<redacted>"
+
+
+def test_a_damaged_pdf_cannot_flood_the_logs(tmp_path, logs):
+    import io as bytes_io
+
+    from pypdf import PdfWriter
+
+    from contextly.ingestion.loaders import load_bytes
+
+    writer = PdfWriter()
+    for _ in range(50):
+        writer.add_blank_page(100, 100)
+    buffer = bytes_io.BytesIO()
+    writer.write(buffer)
+    # Shifting the first object makes every cross-reference offset wrong.
+    head, rest = buffer.getvalue().split(b"\n", 1)
+    load_bytes("a.pdf", head + b"\n%xx" + b"\n" + rest)
+    assert _events(logs) == []
