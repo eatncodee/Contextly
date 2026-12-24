@@ -35,6 +35,7 @@ from rq.job import Job
 from rq.timeouts import BaseTimeoutException
 from rq.utils import as_text
 from rq.utils import now as rq_now
+from rq.worker import WorkerStatus
 
 from contextly.config import Settings
 from contextly.indexing.base import open_store
@@ -252,6 +253,12 @@ class _IngestWorker(Worker):
     def request_stop(self, signum: Any, frame: Any) -> None:
         _IngestWorker.stopping = True  # RQ's own flag stays unset when the worker is idle
         super().request_stop(signum, frame)
+
+    def heartbeat(self, *args: Any, **kwargs: Any) -> None:
+        # The signal arrives as an exception, which redis-py swallows if it is handling a lost connection.
+        if self.stopping and self.get_state() != WorkerStatus.BUSY:
+            raise StopRequested
+        super().heartbeat(*args, **kwargs)
 
     def set_shutdown_requested_date(self) -> None:
         with contextlib.suppress(RedisError):  # informational, and must not end the running job
