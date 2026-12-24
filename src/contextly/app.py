@@ -30,7 +30,7 @@ from contextly.ingestion.loaders import check_filename, document_id, file_type_f
 from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path
 from contextly.ingestion.strategies import build_chunker
 from contextly.jobs.base import IngestJob, JobQueue, JobResult, JobStatus, build_job_queue
-from contextly.jobs.runner import IndexParts, discard, run_job
+from contextly.jobs.runner import IndexParts, discard, run_job, upload_path
 from contextly.logs import get_logger
 from contextly.observability import QueryObserver
 from contextly.retrieval.base import build_retriever
@@ -137,9 +137,7 @@ class ProductionRAG:
             raise SourceForbidden(f"{source} exists with an ACL you cannot read")
         self.jobs.check_capacity()
         job_id = uuid.uuid4().hex
-        folder = self.settings.upload_dir.resolve() / job_id
-        # Stored under a fixed name: the filename is user content and belongs in the job only.
-        path = folder / f"upload{Path(source).suffix.lower()}"
+        path = upload_path(self.settings, job_id, source)
         job = IngestJob(
             job_id=job_id,
             path=str(path),
@@ -152,7 +150,7 @@ class ProductionRAG:
             request_id=request_id,
         )
         try:
-            folder.mkdir(parents=True, mode=0o700)
+            path.parent.mkdir(parents=True, mode=0o700)
             path.write_bytes(content)
             self.jobs.enqueue(job)
         except BaseException:
