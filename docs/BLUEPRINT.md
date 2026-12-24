@@ -682,6 +682,12 @@ The API rate-limits per key with a token bucket (`rate_limit_per_minute`,
 HTTP 429) and rejects bodies over `max_upload_bytes` before reading them
 (HTTP 413).
 
+With `REDIS_URL` set, all API processes share one limit (`rate_limit.py`).
+Without it, each process counts for itself. While Redis is down, each process
+also falls back to its own count and asks Redis again every 5 seconds, so the
+limit loosens to one allowance per process but never disappears. The event is
+`rate_limit.not_shared`.
+
 `generation/freshness.py` adds warnings for cited sources older than
 `stale_after_days` (365) and for cited passages that say a feature is
 deprecated, removed, or no longer supported. Warnings never change the answer.
