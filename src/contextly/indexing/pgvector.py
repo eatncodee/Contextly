@@ -21,6 +21,7 @@ from contextly.domain import Chunk, RetrievedChunk
 from contextly.indexing.base import IndexMismatch, SourceForbidden, SourceState, WriteOutcome
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
+from contextly.resilience import TransientError
 
 
 class PgVectorStore:
@@ -46,8 +47,9 @@ class PgVectorStore:
 
         try:
             self._conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
-        except psycopg.Error:
-            raise RuntimeError(
+        except psycopg.Error as exc:
+            kind = TransientError if isinstance(exc, psycopg.OperationalError) else RuntimeError
+            raise kind(
                 "Could not open the pgvector database. "
                 "Check DATABASE_URL and that Postgres is reachable."
             ) from None  # psycopg quotes a malformed URL, password included
@@ -296,6 +298,24 @@ class PgVectorStore:
             ).fetchone()
         return SourceState(int(row[0]), str(row[1])) if row else None
 
+    def can_replace(self, source: str, tenant: str, groups: tuple[str, ...]) -> bool:
+        with self._lock, self._conn.cursor() as cursor:
+            return self._can_replace(cursor, source, tenant, groups)
+
+    def _can_replace(self, cursor, source: str, tenant: str, groups: tuple[str, ...]) -> bool:
+        owned = MetadataFilter(source=source, tenant=tenant)
+        visible = MetadataFilter(source=source, tenant=tenant, groups=groups)
+        return self._matching(cursor, owned) == self._matching(cursor, visible)
+
+    def confirm_source(self, source: str, tenant: str, version: int, fingerprint: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "UPDATE contextly_sources SET version = %s WHERE collection = %s AND tenant = %s"
+                " AND source = %s AND fingerprint = %s AND version <= %s",
+                (version, self._table, tenant, source, fingerprint, version),
+            )
+            return cursor.rowcount == 1
+
     def replace_source(
         self,
         source: str,
@@ -308,11 +328,8 @@ class PgVectorStore:
     ) -> WriteOutcome:
         with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
             self._lock_source(cursor, source, tenant)
-            owned = MetadataFilter(source=source, tenant=tenant)
-            if writer_groups is not None:
-                visible = MetadataFilter(source=source, tenant=tenant, groups=writer_groups)
-                if self._matching(cursor, owned) > self._matching(cursor, visible):
-                    raise SourceForbidden(f"{source} exists with an ACL you cannot read")
+            if writer_groups is not None and not self._can_replace(cursor, source, tenant, writer_groups):
+                raise SourceForbidden(f"{source} exists with an ACL you cannot read")
             cursor.execute(
                 "SELECT version FROM contextly_sources WHERE collection = %s AND tenant = %s AND source = %s",
                 (self._table, tenant, source),
@@ -320,7 +337,7 @@ class PgVectorStore:
             row = cursor.fetchone()
             if row is not None and int(row[0]) > version:
                 return "superseded"
-            self._delete(cursor, owned)
+            self._delete(cursor, MetadataFilter(source=source, tenant=tenant))
             self._insert(cursor, chunks, embeddings)
             self._record_source(cursor, source, tenant, version, fingerprint)
             self._bump(cursor)

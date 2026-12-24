@@ -192,6 +192,21 @@ class ChromaStore:
     def source_state(self, source: str, tenant: str) -> SourceState | None:
         return self._sources.get((tenant, source))
 
+    def can_replace(self, source: str, tenant: str, groups: tuple[str, ...]) -> bool:
+        owned = MetadataFilter(source=source, tenant=tenant).to_where()
+        visible = MetadataFilter(source=source, tenant=tenant, groups=groups).to_where()
+        with _WRITES:
+            total = len(self.collection.get(where=owned, include=[]).get("ids") or [])
+            return total == len(self.collection.get(where=visible, include=[]).get("ids") or [])
+
+    def confirm_source(self, source: str, tenant: str, version: int, fingerprint: str) -> bool:
+        with _WRITES:
+            current = self._sources.get((tenant, source))
+            if current is None or current.fingerprint != fingerprint or current.version > version:
+                return False
+            self._sources[(tenant, source)] = SourceState(version, fingerprint)
+            return True
+
     def replace_source(
         self,
         source: str,
@@ -205,10 +220,8 @@ class ChromaStore:
         with _WRITES:
             owned = MetadataFilter(source=source, tenant=tenant)
             existing = set(self.collection.get(where=owned.to_where(), include=[]).get("ids") or [])
-            if writer_groups is not None and existing:
-                visible = MetadataFilter(source=source, tenant=tenant, groups=writer_groups)
-                if len(existing) > len(self.collection.get(where=visible.to_where(), include=[]).get("ids") or []):
-                    raise SourceForbidden(f"{source} exists with an ACL you cannot read")
+            if writer_groups is not None and not self.can_replace(source, tenant, writer_groups):
+                raise SourceForbidden(f"{source} exists with an ACL you cannot read")
             current = self._sources.get((tenant, source))
             if current is not None and current.version > version:
                 return "superseded"

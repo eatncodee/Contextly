@@ -51,6 +51,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-q --strict-markers"
 markers = [
     "slow: downloads or runs a local model",

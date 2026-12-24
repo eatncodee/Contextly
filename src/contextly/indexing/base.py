@@ -68,6 +68,18 @@ class VectorIndex(Protocol):
     def source_state(self, source: str, tenant: str) -> SourceState | None:
         ...
 
+    def can_replace(self, source: str, tenant: str, groups: tuple[str, ...]) -> bool:
+        """Whether `groups` can read every current chunk of the source."""
+        ...
+
+    def confirm_source(self, source: str, tenant: str, version: int, fingerprint: str) -> bool:
+        """True when the index already holds this fingerprint, which now counts as written by `version`.
+
+        Moving the version forward matters: an older upload with different
+        content may still be queued, and must not win over this one.
+        """
+        ...
+
     def replace_source(
         self,
         source: str,

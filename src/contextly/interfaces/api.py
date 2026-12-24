@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
-import tempfile
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +20,7 @@ from contextly.config import Settings
 from contextly.indexing.base import SourceForbidden
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
+from contextly.jobs.base import ERROR_MESSAGES, QueueFull, QueueUnavailable
 from contextly.logs import bind, get_logger, log_context
 from contextly.resilience import TokenBucket
 from contextly.security import KeyRing, Principal
@@ -53,12 +54,20 @@ class EvalRequest(BaseModel):
 
 def create_app(settings: Settings | None = None, rag: ProductionRAG | None = None) -> FastAPI:
     rag = rag or ProductionRAG(settings)
-    app = FastAPI(title="Contextly", version="0.1.0")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        await run_in_threadpool(rag.close)
+
+    app = FastAPI(title="Contextly", version="0.1.0", lifespan=lifespan)
     app.state.rag = rag
     keys = KeyRing.from_file(rag.settings.api_keys_file) if rag.settings.api_keys_file else None
     if keys is None:
         logger.warning("auth.disabled", reason="api_keys_file_unset", tenant=Principal().tenant)
     limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 60, capacity=rag.settings.rate_limit_per_minute)
+    # Following a job takes many cheap reads, which should not use up the caller's request limit.
+    poll_limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 6, capacity=rag.settings.rate_limit_per_minute * 10)
     # Bodies are parsed before the per-key limit runs, so requests that will
     # fail auth get a cheap per-IP bucket here first. Valid keys skip it; their
     # per-key bucket in `principal` still applies after auth.
@@ -80,6 +89,12 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         return await call_next(request)
 
     def principal(request: Request) -> Principal:
+        return authenticate(request, limiter)
+
+    def poller(request: Request) -> Principal:
+        return authenticate(request, poll_limiter)
+
+    def authenticate(request: Request, allowance: TokenBucket) -> Principal:
         """Authenticate, then rate-limit: per key after auth, per client IP before it.
 
         Limiting on the raw header let a caller rotate keys to dodge the limit
@@ -93,7 +108,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             else getattr(request.state, "key_principal", None) or keys.resolve(request.headers.get("x-api-key"))
         )
         bucket = address if found is None or keys is None else f"key:{found.key_id}"
-        if not limiter.allow(bucket):
+        if not (limiter if found is None else allowance).allow(bucket):
             bind(reason="rate_limit")
             raise HTTPException(status_code=429, detail="rate limit exceeded")
         if found is None:
@@ -126,12 +141,15 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
     def index() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html")
 
-    @app.post("/ingest")
+    @app.post("/ingest", status_code=202)
     async def ingest(
+        request: Request,
+        response: Response,
         file: UploadFile = File(...),
         acl: str = Form("*"),
         caller: Principal = Depends(writer),
     ) -> dict:
+        """Accept an upload and index it in the background. Follow `status_url` for the result."""
         name = Path(file.filename or "upload.txt").name
         content = await file.read(rag.settings.max_upload_bytes + 1)
         if len(content) > rag.settings.max_upload_bytes:
@@ -141,28 +159,43 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         if keys is not None and not set(groups) <= {PUBLIC_ACL, *caller.groups}:
             bind(reason="acl_not_allowed")
             raise HTTPException(status_code=403, detail="acl may only name your own groups or *")
+        writer_groups = caller.groups if keys is not None else None
         try:
-            with tempfile.TemporaryDirectory() as tmp:
-                dest = Path(tmp) / name
-                dest.write_bytes(content)
-                writer_groups = caller.groups if keys is not None else None
-                report = await run_in_threadpool(rag.ingest, dest, caller.tenant, groups, writer_groups)
+            job_id = await run_in_threadpool(
+                rag.submit_upload, name, content, caller, groups, writer_groups, request.state.request_id
+            )
         except SourceForbidden as exc:
             bind(reason="source_forbidden")
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except UnsupportedFileType as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except QueueFull as exc:
+            bind(reason="queue_full")
+            raise HTTPException(503, "too many uploads are waiting; try again later", {"retry-after": "30"}) from exc
+        except QueueUnavailable as exc:
+            bind(reason="queue_unavailable")
+            raise HTTPException(503, "uploads are unavailable right now; try again later", {"retry-after": "30"}) from exc
+        status_url = f"/jobs/{job_id}"
+        response.headers["location"] = status_url
+        return {"job_id": job_id, "status": "queued", "status_url": status_url, "filename": name}
+
+    @app.get("/jobs/{job_id}")
+    def job(job_id: str, caller: Principal = Depends(poller)) -> dict:
+        try:
+            found = rag.job_status(job_id, caller)
+        except QueueUnavailable as exc:
+            bind(reason="queue_unavailable")
+            raise HTTPException(503, "job status is unavailable right now; try again later", {"retry-after": "5"}) from exc
+        if found is None:
+            raise HTTPException(status_code=404, detail="no such job")
         return {
-            "message": "File ingested",
-            "filename": name,
-            "chunks_written": report.chunks_written,
-            "chunker": report.chunker,
-            "embedding_provider": report.embedding_provider,
-            "tenant": report.tenant,
-            "failed": report.failed,
-            "superseded": report.superseded,
+            "job_id": found.job_id,
+            "status": found.status,
+            "filename": found.source,
+            "attempts": found.attempts,
+            "outcome": found.outcome,
+            "chunks_written": found.chunks_written,
+            "error": {"code": found.error_code, "message": ERROR_MESSAGES[found.error_code]} if found.error_code else None,
         }
 
     @app.post("/query")

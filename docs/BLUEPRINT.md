@@ -92,7 +92,7 @@ the one active chunker on a temporary index and records that row in a ledger.
 It does not write the caller's collection.
 
 `contextly serve` also serves a dark chat page at `/`. The page posts files
-to `POST /ingest` and questions to `POST /query`. `GET /documents` lists indexed
+to `POST /ingest`, follows each upload at `GET /jobs/{id}`, and sends questions to `POST /query`. `GET /documents` lists indexed
 sources and chunk counts. Chat transcripts stay in the browser; the index only
 stores document chunks.
 
@@ -305,6 +305,43 @@ finish. The store remembers the version and content fingerprint of each source
 remembered version returns `superseded` and changes nothing. A delete that
 removes chunks takes a new version, so an ingest accepted before the delete
 cannot bring the document back. A delete that removes nothing takes none.
+
+### Uploads run in the background
+
+`POST /ingest` stores the file, queues a job, and answers 202 with `job_id`,
+`status_url`, and a `Location` header. What can be refused at once is: 400 for
+an unsupported type, 401 or 403 for the key or ACL, 413 for size, and 503 with
+`Retry-After` when `MAX_QUEUED_JOBS` (200) uploads wait or the queue is down.
+
+`GET /jobs/{id}` returns `status` (`queued`, `running`, `retrying`,
+`succeeded`, `failed`), `attempts`, and then either `outcome` with
+`chunks_written`, or `error` with a fixed `code` and `message`. Only the API
+key that uploaded the file sees the job; anyone else gets 404. Polling has its
+own limit, ten times the request limit.
+
+| Outcome | Meaning |
+| --- | --- |
+| `indexed` | The document was replaced with this upload |
+| `unchanged` | Same content, ACL, and ingest settings as the index, so nothing was written and the document keeps its dates |
+| `superseded` | A later upload or delete already won |
+
+`jobs/runner.py` runs a job the same way for every queue. Its fingerprint
+covers the bytes, the ACL, `INGEST_SETTINGS`, and `INGEST_REVISION`; raise the
+revision when ingest code changes what is stored. The comparison happens when
+the job runs, not when it is accepted, because an older upload may still be
+queued. Temporary faults (network, database, rate limits) are retried after
+10, 30, and 60 seconds. Anything else fails at once. Running a job twice is
+safe.
+
+The version is taken when the upload is accepted, so the latest upload wins
+whatever order jobs finish in. A document that is still queued for the first
+time is not in the index, so deleting it answers 404 and the upload later
+appears.
+
+`JOB_QUEUE=local` (the default) uses one thread inside the server and needs no
+other service. Stopping the server finishes the running job and drops the
+rest. Uploads wait in `UPLOAD_DIR` under a fixed name and are deleted when
+their job ends. The CLI `ingest` command does not use the queue.
 
 ## Phase 2 — generation
 
@@ -578,6 +615,7 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 | Event | When |
 | --- | --- |
 | `http.request`, `http.failed` | Each request with route template, status, duration, and rejection `reason`. `/health` and `/static` successes are DEBUG. |
+| `job.queued`, `job.succeeded`, `job.attempt_failed`, `job.failed`, `job.dropped` | Each upload, with `job_id` and the `request_id` that sent it |
 | `ingest.finished`, `ingest.failed` | Each file, with load, chunk, embed, and write time |
 | `query.finished` | Each query, with stage times, guard outcome, and top score |
 | `answer.degraded`, `answer.model_failed`, `llm.retry` | The model path retried or fell back |
@@ -662,6 +700,7 @@ gate.py         CI regression gate against the committed baseline.
 agent/          LangGraph research agent, planner, SQLite memory, agent eval.
 security.py     Principals, API keys, tenant scoping.
 sandbox.py      Disposable index environments with a TTL.
+jobs/           Upload jobs: records and queue port, the runner, the local queue.
 logs.py         Structured events, log context, redaction.
 resilience.py   Retry, circuit breaker, budget, token bucket.
     |

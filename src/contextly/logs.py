@@ -49,6 +49,7 @@ FIELDS = frozenset(
         "generator",
         "guard",
         "item_id",
+        "job_id",
         "keys",
         "load_ms",
         "method",

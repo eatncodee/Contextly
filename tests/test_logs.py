@@ -18,6 +18,7 @@ from contextly.config import Settings
 from contextly.interfaces.api import create_app
 from contextly.logs import FIELDS, bind, configure_logging, get_logger, log_context
 from contextly.resilience import CircuitBreaker, TransientError
+from support import finish
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "contextly"
 EVENT = re.compile(r"[a-z_]+\.[a-z_]+")
@@ -134,7 +135,7 @@ def test_user_content_never_reaches_the_logs(tmp_path, logs):
     keys.write_text(json.dumps({key: {"tenant": "acme", "write": True}}), encoding="utf-8")
     rag = ProductionRAG(
         Settings(
-            embedding_provider="local-hash", chroma_path=tmp_path / "chroma", vector_store="chroma",
+            embedding_provider="local-hash", chroma_path=tmp_path / "chroma", vector_store="chroma", upload_dir=tmp_path / "uploads",
             chunker="section", generator="extractive", api_keys_file=keys, max_upload_bytes=5000,
         )
     )
@@ -145,8 +146,8 @@ def test_user_content_never_reaches_the_logs(tmp_path, logs):
     def upload(name: str, content: bytes, **extra):
         return client.post("/ingest", files={"file": (name, content)}, headers=auth, **extra)
 
-    assert upload(f"{CANARY}.md", body).status_code == 200
-    assert upload(f"{CANARY}.pdf", b"%PDF-1.4 " + CANARY.encode()).status_code == 200
+    assert finish(client, upload(f"{CANARY}.md", body), auth)["status"] == "succeeded"
+    assert finish(client, upload(f"{CANARY}.pdf", b"%PDF-1.4 " + CANARY.encode()), auth)["status"] == "failed"
     assert upload(f"{CANARY}.csv", body).status_code == 400
     assert upload(f"{CANARY}.md", body, data={"acl": CANARY}).status_code == 403
     assert upload(f"{CANARY}.md", CANARY.encode() * 1000).status_code == 413
@@ -166,7 +167,7 @@ def test_user_content_never_reaches_the_logs(tmp_path, logs):
 
     names = {event["event"] for event in _events(logs)}
     assert {
-        "app.ready", "ingest.finished", "ingest.failed", "query.finished", "source.deleted",
+        "app.ready", "job.queued", "job.succeeded", "job.failed", "ingest.finished", "query.finished", "source.deleted",
         "http.request", "http.failed", "agent.tool_failed", "agent.finished",
     } <= names
     assert CANARY not in logs.getvalue()
@@ -174,19 +175,25 @@ def test_user_content_never_reaches_the_logs(tmp_path, logs):
 
 def test_one_request_id_links_the_request_ingest_and_query_lines(tmp_path, logs):
     client = TestClient(
-        create_app(Settings(embedding_provider="local-hash", chroma_path=tmp_path / "chroma", vector_store="chroma", generator="extractive"))
+        create_app(Settings(embedding_provider="local-hash", chroma_path=tmp_path / "chroma", vector_store="chroma", upload_dir=tmp_path / "uploads", generator="extractive"))
     )
     response = client.post("/ingest", files={"file": ("a.md", b"# A\n\nRefunds take 14 days.\n")}, headers={"x-request-id": "trace-1"})
     assert response.headers["x-request-id"] == "trace-1"
+    finish(client, response)
     client.post("/query", json={"question": "How long do refunds take?"}, headers={"x-request-id": "trace-2"})
     client.post("/evaluate", json={"question": "How long do refunds take?"}, headers={"x-request-id": "trace-3"})
     by_id = {
-        wanted: [event["event"] for event in _events(logs) if event.get("request_id") == wanted]
+        wanted: sorted(event["event"] for event in _events(logs) if event.get("request_id") == wanted)
         for wanted in ("trace-1", "trace-2", "trace-3")
     }
-    assert by_id == {"trace-1": ["ingest.finished", "http.request"], "trace-2": ["query.finished", "http.request"], "trace-3": ["query.finished", "http.request"]}
+    assert by_id == {
+        "trace-1": ["http.request", "ingest.finished", "job.queued", "job.succeeded"],
+        "trace-2": ["http.request", "query.finished"],
+        "trace-3": ["http.request", "query.finished"],
+    }
+    assert len({event["job_id"] for event in _events(logs) if "job_id" in event}) == 1
     request = next(event for event in _events(logs) if event["event"] == "http.request")
-    assert (request["route"], request["status"], request["tenant"]) == ("/ingest", 200, "public")
+    assert (request["route"], request["status"], request["tenant"]) == ("/ingest", 202, "public")
 
 
 @pytest.mark.parametrize("sent", ["has space", "x" * 65, "a\u00e9", ""])
