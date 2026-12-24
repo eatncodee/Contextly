@@ -6,7 +6,9 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -113,6 +115,88 @@ def test_state_records_the_fingerprint_of_the_version_in_the_index(store):
     assert state is not None and state.fingerprint == "" and state.version > version
     store.reset()
     assert store.source_state("a.md", "acme") is None
+
+
+def test_an_upload_accepted_while_a_delete_waits_is_kept(store):
+    store.replace_source("a.md", "acme", *_chunks("first"), version=store.next_version())
+    deleter, uploader = (open_store(store.settings, HashEmbedder()) for _ in range(2))
+    writing, finish = threading.Event(), threading.Event()
+    write_name = "upsert" if store.settings.vector_store == "chroma" else "_insert"
+    write = getattr(store, write_name)
+
+    def slow_write(*args):
+        writing.set()
+        assert finish.wait(timeout=30)
+        write(*args)
+
+    setattr(store, write_name, slow_write)
+    with ThreadPoolExecutor() as pool:
+        try:
+            replacing = pool.submit(store.replace_source, "a.md", "acme", *_chunks("slow"), version=store.next_version())
+            assert writing.wait(timeout=30)
+            deleting = pool.submit(deleter.delete_source, "a.md", tenant="acme")
+            time.sleep(0.3)
+            version = pool.submit(uploader.next_version).result(timeout=10)
+            assert not deleting.done()
+            # The store whose delete is waiting still answers searches.
+            assert pool.submit(deleter.search, "first").result(timeout=10)
+        finally:
+            finish.set()
+        assert (replacing.result(timeout=30), deleting.result(timeout=30)) == ("indexed", 2)
+        assert uploader.replace_source("a.md", "acme", *_chunks("newest"), version=version) == "indexed"
+    assert _texts(store) == {"newest"}
+
+
+def test_a_delete_leaves_a_document_uploaded_after_it_was_requested(store, monkeypatch):
+    store.replace_source("a.md", "acme", *_chunks("first"), version=store.next_version())
+    requested = store.next_version()
+    store.replace_source("a.md", "acme", *_chunks("newer"), version=store.next_version())
+    monkeypatch.setattr(store, "next_version", lambda: requested)
+    assert store.delete_source("a.md", tenant="acme") == store.delete_source("a.md") == 0
+    assert _texts(store) == {"newer"}
+
+
+def test_order_holds_between_two_stores_opened_on_one_collection(store):
+    other = open_store(store.settings, HashEmbedder())
+    older, newer = store.next_version(), other.next_version()
+    assert older < newer
+    other.replace_source("a.md", "acme", *_chunks("new"), version=newer)
+    assert store.replace_source("a.md", "acme", *_chunks("old"), version=older) == "superseded"
+    queued = store.next_version()
+    other.delete_source("a.md", tenant="acme")
+    assert store.replace_source("a.md", "acme", *_chunks("queued"), version=queued) == "superseded"
+
+
+def test_a_delete_across_all_tenants_includes_chunks_from_before_tenants(store):
+    chunks, embeddings = _chunks("legacy")
+    for chunk in chunks:
+        del chunk.metadata["tenant_id"]
+    store.upsert(chunks, embeddings)
+    assert store.delete_source("a.md", tenant="acme") == 0
+    assert store.delete_source("a.md") == 2
+
+
+def test_a_delete_without_a_name_deletes_nothing(store):
+    store.replace_source("a.md", "acme", *_chunks("kept"), version=store.next_version())
+    assert store.delete_source("", tenant="acme") == store.delete_source("") == 0
+    assert _texts(store) == {"kept"}
+
+
+@needs_postgres
+def test_a_reset_killed_half_way_leaves_a_working_collection(tmp_path):
+    collection = f"reset_{uuid.uuid4().hex[:8]}"
+    store = open_store(_settings("pgvector", tmp_path, collection), HashEmbedder())
+    try:
+        store.replace_source("a.md", "acme", *_chunks("old"), version=store.next_version())
+        worker = _python(_OPEN + """
+    store._bump = lambda cursor: os.kill(os.getpid(), signal.SIGKILL)
+    store.reset()
+    """, collection)
+        worker.communicate(timeout=30)
+        assert worker.returncode == -signal.SIGKILL
+        assert _texts(store) == {"old"}
+    finally:
+        store.reset()
 
 
 def _python(code: str, *args: str) -> subprocess.Popen:

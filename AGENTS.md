@@ -91,5 +91,6 @@ is present.
   `G`, `BLE`, `S110`.
 - Replacing a document was a delete and then an insert, so a crash lost it, and
   its lock worked in one process only (INC-005). Keep atomicity and ordering in
-  the store, never in a Python lock around it. Checked by
+  the store, never in a Python lock around it, and take a version before
+  waiting for any lock. Checked by
   `tests/indexing/test_source_versions.py`.

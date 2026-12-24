@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import fcntl
+import itertools
 import os
 import shutil
 import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -22,15 +25,28 @@ from contextly.indexing.filters import MetadataFilter
 _WRITES = threading.RLock()
 
 
+@dataclass
+class _Ledger:
+    """Write order of one collection, shared by every store this process opens on it.
+
+    In memory only: a queue in this process does not outlive it either.
+    """
+
+    versions: Iterator[int] = field(default_factory=lambda: itertools.count(1))
+    sources: dict[tuple[str, str], SourceState] = field(default_factory=dict)
+
+
+_LEDGERS: dict[tuple[Path, str], _Ledger] = {}
+
+
 class ChromaStore:
     def __init__(self, settings: Settings, embedder: Embedder) -> None:
         self.settings = settings
         self.embedder = embedder
         self._client: Any = None
         self._collection: Any = None
-        # In memory only: a queue in this process does not outlive it either.
-        self._version = 0
-        self._sources: dict[tuple[str, str], SourceState] = {}
+        key = (Path(settings.chroma_path).resolve(), settings.collection_name)
+        self._ledger = _LEDGERS.setdefault(key, _Ledger())
         self._connect()
 
     def _connect(self) -> None:
@@ -172,25 +188,32 @@ class ChromaStore:
     def delete_source(
         self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
     ) -> int:
+        if not source:
+            return 0  # an empty filter would match every document
+        # Taken before any wait: an upload accepted while this delete waits is newer and must win.
+        version = self.next_version()
         where = MetadataFilter(source=source, tenant=tenant, groups=groups).to_where()
         with _WRITES:
             existing = self.collection.get(where=where, include=["metadatas"])
-            ids = existing.get("ids") or []
-            if ids:
-                self.collection.delete(ids=ids)
+            doomed: dict[str, str] = {}
+            for chunk_id, meta in zip(existing.get("ids") or [], existing.get("metadatas") or [], strict=True):
+                owner = str((meta or {}).get("tenant_id") or "")
+                current = self._ledger.sources.get((owner, source))
+                if current is None or current.version <= version:
+                    doomed[chunk_id] = owner
+            if doomed:
+                self.collection.delete(ids=list(doomed))
                 self._bump()
-                state = SourceState(self.next_version(), "")
-                for meta in existing.get("metadatas") or []:
-                    self._sources[(str((meta or {}).get("tenant_id") or ""), source)] = state
-            return len(ids)
+                for owner in set(doomed.values()):
+                    self._ledger.sources[(owner, source)] = SourceState(version, "")
+            return len(doomed)
 
     def next_version(self) -> int:
-        with _WRITES:
-            self._version += 1
-            return self._version
+        # Without `_WRITES`, so accepting an upload never waits for a write.
+        return next(self._ledger.versions)
 
     def source_state(self, source: str, tenant: str) -> SourceState | None:
-        return self._sources.get((tenant, source))
+        return self._ledger.sources.get((tenant, source))
 
     def replace_source(
         self,
@@ -209,7 +232,7 @@ class ChromaStore:
                 visible = MetadataFilter(source=source, tenant=tenant, groups=writer_groups)
                 if len(existing) > len(self.collection.get(where=visible.to_where(), include=[]).get("ids") or []):
                     raise SourceForbidden(f"{source} exists with an ACL you cannot read")
-            current = self._sources.get((tenant, source))
+            current = self._ledger.sources.get((tenant, source))
             if current is not None and current.version > version:
                 return "superseded"
             # New chunks first: a crash in between leaves the document searchable.
@@ -218,13 +241,16 @@ class ChromaStore:
             if stale:
                 self.collection.delete(ids=sorted(stale))
                 self._bump()
-            self._sources[(tenant, source)] = SourceState(version, fingerprint)
+            self._ledger.sources[(tenant, source)] = SourceState(version, fingerprint)
             return "indexed"
 
     def reset(self) -> Path:
         """Delete the on-disk Chroma directory. The next call reopens an empty HNSW index."""
         path = Path(self.settings.chroma_path)
-        self._sources.clear()
+        # The whole directory goes, so every collection in it does too.
+        for (directory, _), ledger in list(_LEDGERS.items()):
+            if directory == path.resolve():
+                ledger.sources.clear()
         self._client = None
         self._collection = None
         _release_chroma_clients()

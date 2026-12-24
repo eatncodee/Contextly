@@ -296,15 +296,20 @@ a metric run does not replace the caller's documents.
 can read the current chunks, removes them, and writes the new ones as one step.
 On pgvector that is one transaction under an advisory lock on (collection,
 tenant, source), so it holds across processes and a crash keeps the old
-version. Chroma has no transactions: it adds the new chunks before removing
-the old ones, and supports one writing process.
+version. Writes use their own connection, so waiting for that lock does not
+hold up searches. Chroma has no transactions and supports one writing process.
+It adds the new chunks before removing the old ones, so a crash in between
+leaves both versions searchable, the old one under its old ACL, until the
+source is ingested again.
 
 `next_version()` orders writes by when they were accepted, not by when they
 finish. The store remembers the version and content fingerprint of each source
-(`contextly_sources` on pgvector, memory on Chroma). A write older than the
-remembered version returns `superseded` and changes nothing. A delete that
-removes chunks takes a new version, so an ingest accepted before the delete
-cannot bring the document back. A delete that removes nothing takes none.
+(`contextly_sources` on pgvector, process memory on Chroma). A write older than
+the remembered version returns `superseded` and changes nothing. A delete takes
+its version when it is requested. It leaves a document uploaded after that
+alone, and an ingest accepted before it cannot bring the document back. A
+delete that removes nothing is not remembered. `reset` forgets every version,
+so an ingest accepted before a reset is still written after it.
 
 ## Phase 2 — generation
 

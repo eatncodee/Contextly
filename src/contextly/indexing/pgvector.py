@@ -37,6 +37,9 @@ class PgVectorStore:
         self._dsn: str = settings.database_url
         self._table = _table_name(settings.collection_name)
         self._lock = threading.RLock()
+        # Writes have their own connection. Waiting there for another process
+        # to finish with a source must not hold up searches or `next_version`.
+        self._write_lock = threading.RLock()
         self._iterative_scan = False
         self._connect()
         self._open_collection()
@@ -46,6 +49,7 @@ class PgVectorStore:
 
         try:
             self._conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
+            self._write_conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
         except psycopg.Error:
             raise RuntimeError(
                 "Could not open the pgvector database. "
@@ -70,6 +74,7 @@ class PgVectorStore:
                 "Install pgvector and allow the extension on this database."
             ) from exc
         register_vector(self._conn)
+        register_vector(self._write_conn)
         row = self._conn.execute(
             "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
         ).fetchone()
@@ -257,7 +262,7 @@ class PgVectorStore:
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         if not chunks:
             return
-        with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
+        with self._write_lock, self._write_conn.transaction(), self._write_conn.cursor() as cursor:
             self._insert(cursor, chunks, embeddings)
             self._bump(cursor)
 
@@ -306,19 +311,14 @@ class PgVectorStore:
         fingerprint: str = "",
         writer_groups: tuple[str, ...] | None = None,
     ) -> WriteOutcome:
-        with self._lock, self._conn.transaction(), self._conn.cursor() as cursor:
+        with self._write_lock, self._write_conn.transaction(), self._write_conn.cursor() as cursor:
             self._lock_source(cursor, source, tenant)
             owned = MetadataFilter(source=source, tenant=tenant)
             if writer_groups is not None:
                 visible = MetadataFilter(source=source, tenant=tenant, groups=writer_groups)
                 if self._matching(cursor, owned) > self._matching(cursor, visible):
                     raise SourceForbidden(f"{source} exists with an ACL you cannot read")
-            cursor.execute(
-                "SELECT version FROM contextly_sources WHERE collection = %s AND tenant = %s AND source = %s",
-                (self._table, tenant, source),
-            )
-            row = cursor.fetchone()
-            if row is not None and int(row[0]) > version:
+            if self._written_after(cursor, source, tenant, version):
                 return "superseded"
             self._delete(cursor, owned)
             self._insert(cursor, chunks, embeddings)
@@ -329,32 +329,43 @@ class PgVectorStore:
     def delete_source(
         self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
     ) -> int:
-        with self._lock:
-            tenants = [tenant] if tenant is not None else self._tenants_of(source)
-            deleted = 0
-            for owner in tenants:
-                with self._conn.transaction(), self._conn.cursor() as cursor:
-                    self._lock_source(cursor, source, owner)
-                    removed = self._delete(cursor, MetadataFilter(source=source, tenant=owner, groups=groups))
+        if not source:
+            return 0  # an empty filter would match every document
+        # Taken before any wait: an upload accepted while this delete waits is newer and must win.
+        version = self.next_version()
+        deleted = 0
+        with self._write_lock:
+            for owner in [tenant] if tenant is not None else self._tenants_of(source):
+                with self._write_conn.transaction(), self._write_conn.cursor() as cursor:
+                    self._lock_source(cursor, source, owner or "")
+                    if self._written_after(cursor, source, owner or "", version):
+                        continue
+                    removed = self._delete(
+                        cursor, MetadataFilter(source=source, tenant=owner, groups=groups), untenanted=owner is None
+                    )
                     if removed:
-                        # Taken under the lock, so it is later than any upload already accepted.
-                        cursor.execute("SELECT nextval('contextly_source_versions')")
-                        row = cursor.fetchone()
-                        assert row is not None
-                        self._record_source(cursor, source, owner, int(row[0]), "")
+                        self._record_source(cursor, source, owner or "", version, "")
                         self._bump(cursor)
                     deleted += removed
-            return deleted
+        return deleted
 
-    def _tenants_of(self, source: str) -> list[str]:
-        rows = self._conn.execute(
-            sql.SQL(
-                "SELECT DISTINCT metadata->>'tenant_id' FROM {} WHERE metadata->>'source' = %s"
-                " AND metadata->>'tenant_id' IS NOT NULL ORDER BY 1"
-            ).format(sql.Identifier(self._table)),
+    def _tenants_of(self, source: str) -> list[str | None]:
+        """`None` stands for chunks stored before chunks had a tenant."""
+        rows = self._write_conn.execute(
+            sql.SQL("SELECT DISTINCT metadata->>'tenant_id' FROM {} WHERE metadata->>'source' = %s ORDER BY 1").format(
+                sql.Identifier(self._table)
+            ),
             (source,),
         ).fetchall()
-        return [str(row[0]) for row in rows]
+        return [row[0] for row in rows]
+
+    def _written_after(self, cursor, source: str, tenant: str, version: int) -> bool:
+        cursor.execute(
+            "SELECT version FROM contextly_sources WHERE collection = %s AND tenant = %s AND source = %s",
+            (self._table, tenant, source),
+        )
+        row = cursor.fetchone()
+        return row is not None and int(row[0]) > version
 
     def _lock_source(self, cursor, source: str, tenant: str) -> None:
         """Hold this source until the transaction ends, across every process on the database."""
@@ -370,8 +381,10 @@ class PgVectorStore:
         )
         return int(cursor.fetchone()[0])
 
-    def _delete(self, cursor, filters: MetadataFilter) -> int:
+    def _delete(self, cursor, filters: MetadataFilter, untenanted: bool = False) -> int:
         where_sql, params = filters.to_sql()
+        if untenanted:
+            where_sql += " AND metadata->>'tenant_id' IS NULL"
         cursor.execute(
             sql.SQL("DELETE FROM {} WHERE {}").format(sql.Identifier(self._table), sql.SQL(where_sql)), params
         )
@@ -404,20 +417,16 @@ class PgVectorStore:
 
     def reset(self) -> Path:
         """Drop this collection's table. Other collections in the database stay."""
-        with self._lock:
-            self._conn.execute(
-                sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(self._table))
-            )
-            self._conn.execute(
-                "DELETE FROM contextly_collections WHERE name = %s",
-                (self._table,),
-            )
-            self._conn.execute("DELETE FROM contextly_sources WHERE collection = %s", (self._table,))
-            with self._conn.cursor() as cursor:
+        with self._write_lock, self._lock:
+            with self._write_conn.transaction(), self._write_conn.cursor() as cursor:
+                cursor.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(self._table)))
+                cursor.execute("DELETE FROM contextly_collections WHERE name = %s", (self._table,))
+                cursor.execute("DELETE FROM contextly_sources WHERE collection = %s", (self._table,))
                 self._bump(cursor)
             self._conn.close()
-        self._connect()
-        self._open_collection()
+            self._write_conn.close()
+            self._connect()
+            self._open_collection()
         return Path(f"pgvector:{self.settings.collection_name}")
 
     def search(
