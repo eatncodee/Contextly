@@ -1,0 +1,32 @@
+{
+  "label": "redis-2-workers-queries",
+  "documents": 12,
+  "median_document_bytes": 18618,
+  "uploaders": 4,
+  "succeeded": 12,
+  "upload_reply_ms": {
+    "n": 12,
+    "p50": 21.1,
+    "p95": 61.5,
+    "max": 61.5
+  },
+  "upload_complete_ms": {
+    "n": 12,
+    "p50": 39290.9,
+    "p95": 56457.3,
+    "max": 56457.3
+  },
+  "documents_per_minute": 5.2,
+  "query_idle_ms": {
+    "n": 7,
+    "p50": 657.4,
+    "p95": 1070.8,
+    "max": 1070.8
+  },
+  "query_during_ingest_ms": {
+    "n": 60,
+    "p50": 2287.3,
+    "p95": 2807.2,
+    "max": 2996.8
+  }
+}

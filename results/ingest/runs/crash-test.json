@@ -1,0 +1,14 @@
+{
+  "accepted": 200,
+  "finished": 200,
+  "lost": 0,
+  "failed": [],
+  "wrong_documents": [],
+  "leftover_uploads": 0,
+  "workers": 4,
+  "workers_killed": 9,
+  "jobs_retried": 9,
+  "max_attempts": 2,
+  "seconds": 147.3,
+  "seconds_from_last_kill_to_last_job": 127.8
+}

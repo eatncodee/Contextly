@@ -1,0 +1,32 @@
+{
+  "label": "sync-queries-repeat",
+  "documents": 12,
+  "median_document_bytes": 18618,
+  "uploaders": 4,
+  "succeeded": 12,
+  "upload_reply_ms": {
+    "n": 12,
+    "p50": 22842.2,
+    "p95": 37716.4,
+    "max": 37716.4
+  },
+  "upload_complete_ms": {
+    "n": 12,
+    "p50": 22842.2,
+    "p95": 37716.4,
+    "max": 37716.4
+  },
+  "documents_per_minute": 8.6,
+  "query_idle_ms": {
+    "n": 8,
+    "p50": 658.8,
+    "p95": 665.8,
+    "max": 665.8
+  },
+  "query_during_ingest_ms": {
+    "n": 20,
+    "p50": 4146.3,
+    "p95": 5825.9,
+    "max": 5825.9
+  }
+}

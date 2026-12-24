@@ -14,3 +14,4 @@ it was checked.
 | When | Topic | Notes |
 | --- | --- | --- |
 | 2026-11-02 | Log opened | Created this file so later decisions and production-readiness work have one place to land. |
+| 2026-12-25 | Background uploads | Uploads answer 202 and run as jobs. RQ over Celery: it is small, forks a child per job, and its worker already recovers lost jobs. RQ over a Postgres queue: Redis also carries the shared rate limit. A job's order is fixed when it is accepted, so workers may finish in any order. Redis is optional; the default queue is a thread. Measured in `results/ingest`: upload reply p95 35.6 s to 39 ms, throughput 12.3 to 10.4 documents a minute on one laptop. |

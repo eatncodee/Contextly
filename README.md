@@ -75,6 +75,23 @@ threshold before generation (per-item `guard` in the run file).
 
 <!-- RESULTS:END -->
 
+### Uploads under load
+
+Uploads answer before the work is done, and queries stay usable while it runs.
+Same script, same laptop (4 cores, local embeddings, `production` profile),
+12 documents of about 18 KB from 4 uploaders:
+
+| | Before (synchronous) | Now (Redis, 4 workers) |
+| --- | --- | --- |
+| Upload reply, p95 | 35.6 s | 39 ms |
+| Query during uploads, p95 | 5.8 s | 3.0 s |
+| Documents per minute | 12.3 | 10.4 |
+
+On one machine this trades about 15% of throughput for response time, because
+embedding already used the whole CPU. In a crash test, 200 uploads finished
+with no lost or mixed-up document while workers were killed at random.
+Details: [`results/ingest`](results/ingest/README.md).
+
 ## Architecture
 
 ```
