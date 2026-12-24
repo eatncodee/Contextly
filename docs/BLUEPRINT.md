@@ -685,8 +685,9 @@ HTTP 429) and rejects bodies over `max_upload_bytes` before reading them
 With `REDIS_URL` set, all API processes share one limit (`rate_limit.py`).
 Without it, each process counts for itself. While Redis is down, each process
 also falls back to its own count and asks Redis again every 5 seconds, so the
-limit loosens to one allowance per process but never disappears. The event is
-`rate_limit.not_shared`.
+limit loosens to one allowance per process but never disappears. A reply that
+takes over 0.1 seconds counts as down. The event is `rate_limit.not_shared`.
+Each check is a write, which the Compose Redis also syncs to disk.
 
 `generation/freshness.py` adds warnings for cited sources older than
 `stale_after_days` (365) and for cited passages that say a feature is

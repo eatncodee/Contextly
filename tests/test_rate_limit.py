@@ -2,7 +2,9 @@
 
 import json
 import os
+import socket
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -42,30 +44,40 @@ def test_two_processes_share_one_limit_under_load():
 
 
 @needs_redis
-def test_tokens_refill_and_idle_callers_are_forgotten():
+def test_tokens_refill_at_the_set_rate_and_idle_callers_are_forgotten():
     name = f"t{uuid.uuid4().hex[:8]}"
-    limiter = _shared(600, name)
-    assert sum(limiter.allow("k") for _ in range(700)) >= 600
-    threading.Event().wait(0.3)
-    assert limiter.allow("k")
+    limiter = _shared(600, name)  # ten a second
+    while limiter.allow("k"):
+        pass
+    time.sleep(1)
+    assert 9 <= sum(limiter.allow("k") for _ in range(40)) <= 13
     from redis import Redis
 
     assert 0 < Redis.from_url(os.environ["REDIS_URL"]).ttl(f"contextly:rate:{name}:k") <= 62
 
 
-def test_without_a_reachable_redis_the_limit_still_holds():
+def test_a_limit_of_zero_refuses_everyone_without_redis():
+    assert not _shared(0, "none", "redis://127.0.0.1:1/0").allow("k")
+
+
+@pytest.mark.parametrize("hangs", [False, True])
+def test_when_redis_is_down_or_hangs_the_limit_holds_and_one_request_finds_out(hangs):
     pytest.importorskip("redis")
-    limiter = _shared(3, "down", "redis://127.0.0.1:1/0")
-    now = [1000.0]
-    limiter._clock = limiter._local._clock = lambda: now[0]
-    calls = []
-    take = limiter._take
-    limiter._take = lambda **kwargs: calls.append(1) or take(**kwargs)
-    assert [limiter.allow("k") for _ in range(4)] == [True, True, True, False]
-    assert len(calls) == 1  # one request finds out, the rest do not wait
-    now[0] += RETRY_REDIS_SECONDS + 1
-    limiter.allow("k")
-    assert len(calls) == 2
+    now, calls = [1000.0], []
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # accepts, never answers
+        port = silent.getsockname()[1] if hangs else 1
+        limiters = build_limiters(Settings(redis_url=f"redis://127.0.0.1:{port}/0"), clock=lambda: now[0], a=3, b=3)
+        for limiter in limiters.values():
+            take = limiter._take
+            limiter._take = lambda take=take, **kwargs: calls.append(1) or take(**kwargs)
+        started = time.monotonic()
+        assert [limiters["a"].allow("k") for _ in range(4)] == [True, True, True, False]
+        assert limiters["b"].allow("k")
+        assert len(calls) == 1 and time.monotonic() - started < 0.5
+        now[0] += RETRY_REDIS_SECONDS + 1
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(limiters["a"].allow, "k" * 8))
+        assert len(calls) == 2
 
 
 @needs_redis
