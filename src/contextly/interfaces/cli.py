@@ -377,8 +377,9 @@ def main(argv: list[str] | None = None) -> None:
 
         from contextly.interfaces.api import create_app
 
-        # RequestLog writes the access line. Uvicorn's own would print raw paths, which contain filenames.
-        uvicorn.run(create_app(rag=rag), host=args.host, port=args.port, log_config=None, access_log=False)
+        # RequestLog writes the access line. Uvicorn's own would print raw paths, which contain filenames,
+        # and its WebSocket line ignores access_log, so upgrades are off: there are no such routes.
+        uvicorn.run(create_app(rag=rag), host=args.host, port=args.port, log_config=None, access_log=False, ws="none")
 
 
 def _golden_check(golden: Path, corpus: Path) -> None:

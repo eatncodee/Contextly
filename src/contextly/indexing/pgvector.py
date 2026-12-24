@@ -46,11 +46,11 @@ class PgVectorStore:
 
         try:
             self._conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
-        except psycopg.OperationalError as exc:
+        except psycopg.Error:
             raise RuntimeError(
                 "Could not open the pgvector database. "
                 "Check DATABASE_URL and that Postgres is reachable."
-            ) from exc
+            ) from None  # psycopg quotes a malformed URL, password included
 
     def _open_collection(self) -> None:
         # `IF NOT EXISTS` is not safe against another process creating the same

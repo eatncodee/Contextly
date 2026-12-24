@@ -106,7 +106,7 @@ class ResearchAgent:
                 "agent.finished",
                 questions=len(final.get("questions", [])),
                 refused=declines(final.get("answer", NO_INFORMATION)),
-                reason=final.get("stopped", "") or "complete",
+                reason=final.get("stopped", "").replace(" ", "_") or "complete",
                 tokens=final.get("tokens", 0),
                 duration_ms=round((time.perf_counter() - started) * 1000, 1),
             )
