@@ -427,6 +427,23 @@ def test_a_worker_outlives_a_redis_outage_during_a_job(harness):
         assert worker.returncode == 0
 
 
+def test_a_worker_started_before_redis_waits_for_it(harness):
+    from support import TcpProxy
+
+    with TcpProxy(os.environ["REDIS_URL"]) as proxy:
+        accepted = harness.upload()
+        proxy.stop()
+        worker = harness.worker(f'redis_queue.RECONNECT_SECONDS = 0.2; os.environ["REDIS_URL"] = {proxy.url!r}', burst=False)
+        time.sleep(3)
+        assert worker.poll() is None
+        proxy.start()
+        assert harness.wait(accepted, "succeeded", "failed")["status"] == "succeeded"
+        time.sleep(1)
+        proxy.stop()
+        worker.terminate()
+        worker.communicate(timeout=20)  # Redis being away must not keep a worker from stopping
+
+
 def test_a_malformed_redis_address_does_not_print_its_password(harness):
     from dataclasses import replace
 
