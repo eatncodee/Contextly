@@ -24,6 +24,7 @@ from contextly.ingestion.chunker import (
 )
 from contextly.prompts import load_prompt
 from contextly.registry import Registry
+from contextly.resilience import TransientError
 from contextly.text import cosine, json_strings, sentences, sha256_text
 
 _SENTENCE_SPAN = re.compile(r".+?(?:[.!?](?=\s+[A-Z0-9]|$)|\Z)", re.DOTALL)
@@ -363,24 +364,29 @@ class AgenticChunker:
 
 class _GeminiFacts:
     def __init__(self, settings: Settings) -> None:
-        from openai import OpenAI
+        import openai
 
+        self._openai = openai
         self._prompt = load_prompt("propositions@v1")
         self._model = settings.chat_model
-        self._client = OpenAI(
+        self._client = openai.OpenAI(
             api_key=settings.gemini_api_key,
             base_url=settings.gemini_base_url,
         )
 
     def __call__(self, text: str) -> list[str]:
-        response = self._client.chat.completions.create(
-            model=self._model,
-            temperature=0,
-            messages=[
-                {"role": "system", "content": self._prompt.system},
-                {"role": "user", "content": self._prompt.render_user(passage=text)},
-            ],
-        )
+        errors = self._openai
+        try:
+            response = self._client.chat.completions.create(
+                model=self._model,
+                temperature=0,
+                messages=[
+                    {"role": "system", "content": self._prompt.system},
+                    {"role": "user", "content": self._prompt.render_user(passage=text)},
+                ],
+            )
+        except (errors.RateLimitError, errors.APIConnectionError, errors.InternalServerError) as exc:
+            raise TransientError("proposition model unavailable") from exc
         raw = response.choices[0].message.content or ""
         facts = parse_facts(raw)
         if not facts:

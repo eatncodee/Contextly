@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
@@ -12,6 +14,7 @@ import psycopg
 from contextly.config import Settings
 from contextly.indexing.base import IndexMismatch, SourceForbidden, VectorIndex
 from contextly.indexing.embeddings import Embedder
+from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.loaders import UnreadableFile, UnsupportedFileType
 from contextly.ingestion.pipeline import ingest_file
 from contextly.ingestion.strategies import ChunkingStrategy
@@ -40,6 +43,8 @@ INGEST_SETTINGS = (
     "child_chunk_overlap",
     "semantic_breakpoint_percentile",
     "agentic_propositions",
+    "chat_model",  # writes the propositions
+    "gemini_base_url",
 )
 
 _PERMANENT: tuple[tuple[type[Exception], str], ...] = (
@@ -49,6 +54,13 @@ _PERMANENT: tuple[tuple[type[Exception], str], ...] = (
     (IndexMismatch, "index_mismatch"),
 )
 _TRANSIENT = (TransientError, psycopg.OperationalError, ConnectionError, TimeoutError)
+
+
+@dataclass(frozen=True)
+class IndexParts:
+    store: VectorIndex
+    embedder: Embedder
+    chunker: ChunkingStrategy
 
 
 def is_transient(exc: BaseException) -> bool:
@@ -63,25 +75,14 @@ def fingerprint(content: bytes, acl: tuple[str, ...], settings: Settings) -> str
     return hashlib.sha256(header.encode() + b"\0" + content).hexdigest()
 
 
-def run_job(
-    job: IngestJob, settings: Settings, store: VectorIndex, embedder: Embedder, chunker: ChunkingStrategy
-) -> JobResult:
+def run_job(job: IngestJob, settings: Settings, open_index: Callable[[], IndexParts]) -> JobResult:
     """Index one accepted upload. Raises `JobFailed` when retrying cannot help.
 
-    Running a job twice is safe: the second run finds its own fingerprint, or
-    writes the same version again.
+    Running a job twice is safe, also when the first run died after writing.
     """
     with log_context(request_id=job.request_id, job_id=job.job_id, tenant=job.tenant):
-        path = Path(job.path)
         try:
-            digest = fingerprint(path.read_bytes(), job.acl, settings)
-            if store.confirm_source(job.source, job.tenant, job.version, digest):
-                result = JobResult("unchanged", 0)
-            else:
-                written = ingest_file(
-                    path, job.source, store, embedder, chunker, job.version, job.tenant, job.acl, job.writer_groups, digest
-                )
-                result = JobResult(written.outcome, written.chunks)
+            result = _index(job, settings, open_index())
         except Exception as exc:
             if is_transient(exc):
                 logger.warning("job.attempt_failed", error_type=type(exc).__name__)
@@ -93,6 +94,23 @@ def run_job(
         discard(job)
         logger.info("job.succeeded", outcome=result.outcome, chunks=result.chunks_written)
         return result
+
+
+def _index(job: IngestJob, settings: Settings, parts: IndexParts) -> JobResult:
+    store, path = parts.store, Path(job.path)
+    state = store.source_state(job.source, job.tenant)
+    # Checked before the file is read: an earlier run that got this far may have removed it.
+    if state is not None and state.version == job.version:
+        return JobResult("indexed", len(store.scan(MetadataFilter(source=job.source, tenant=job.tenant))))
+    if state is not None and state.version > job.version:
+        return JobResult("superseded", 0)
+    digest = fingerprint(path.read_bytes(), job.acl, settings)
+    if store.confirm_source(job.source, job.tenant, job.version, digest):
+        return JobResult("unchanged", 0)
+    written = ingest_file(
+        path, job.source, store, parts.embedder, parts.chunker, job.version, job.tenant, job.acl, job.writer_groups, digest
+    )
+    return JobResult(written.outcome, written.chunks)
 
 
 def discard(job: IngestJob) -> None:

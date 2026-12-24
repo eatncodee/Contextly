@@ -80,6 +80,8 @@ class JobStatus:
 
 class JobQueue(Protocol):
     name: str
+    # Longer than this queue can hold a job, so an older stored upload belongs to none.
+    orphaned_after_seconds: float
 
     def check_capacity(self) -> None:
         """Raise `QueueFull` or `QueueUnavailable` before an upload is stored."""

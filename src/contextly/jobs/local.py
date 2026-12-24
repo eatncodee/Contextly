@@ -23,13 +23,15 @@ from contextly.jobs.base import (
     QueueUnavailable,
 )
 from contextly.jobs.runner import discard
-from contextly.logs import get_logger
+from contextly.logs import get_logger, log_context
 
 logger = get_logger(__name__)
 
 
 class LocalJobQueue:
     name = "local"
+    # Jobs end with the process, but a second server may share the upload directory.
+    orphaned_after_seconds: float = 24 * 3600
 
     max_finished = 1000
 
@@ -44,6 +46,7 @@ class LocalJobQueue:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._closed = False
+        self._running: IngestJob | None = None
 
     def check_capacity(self) -> None:
         with self._lock:
@@ -70,7 +73,7 @@ class LocalJobQueue:
             return self._statuses.get(job_id)
 
     def close(self) -> None:
-        """Finish the running job and drop the rest."""
+        """Finish the running job if that takes under 30 seconds, and drop the rest."""
         with self._lock:
             self._closed = True
             for timer in self._timers.values():
@@ -80,7 +83,7 @@ class LocalJobQueue:
         if thread is not None:
             thread.join(timeout=30)
         with self._lock:
-            dropped = list(self._waiting.values())
+            dropped = [*self._waiting.values(), *([self._running] if self._running else [])]
             self._waiting.clear()
         for job in dropped:
             discard(job)
@@ -92,21 +95,28 @@ class LocalJobQueue:
                 if self._closed:
                     return
                 self._waiting.pop(job.job_id, None)
+                self._running = job
                 attempts = self._statuses[job.job_id].attempts + 1
                 self._update(job, status="running", attempts=attempts)
-            try:
-                result = self._execute(job)
-            except JobFailed as exc:
-                self._finish(job, status="failed", error_code=exc.code)
-            except Exception:
-                if attempts <= len(self._delays):
-                    self._retry_later(job, self._delays[attempts - 1])
-                else:
-                    logger.exception("job.failed", job_id=job.job_id, reason="dependency_unavailable")
-                    discard(job)
-                    self._finish(job, status="failed", error_code="dependency_unavailable")
+            with log_context(request_id=job.request_id, job_id=job.job_id, tenant=job.tenant):
+                self._attempt(job, attempts)
+            with self._lock:
+                self._running = None
+
+    def _attempt(self, job: IngestJob, attempts: int) -> None:
+        try:
+            result = self._execute(job)
+        except JobFailed as exc:
+            self._finish(job, status="failed", error_code=exc.code)
+        except Exception:
+            if attempts <= len(self._delays):
+                self._retry_later(job, self._delays[attempts - 1])
             else:
-                self._finish(job, status="succeeded", outcome=result.outcome, chunks_written=result.chunks_written)
+                logger.exception("job.failed", reason="dependency_unavailable")
+                discard(job)
+                self._finish(job, status="failed", error_code="dependency_unavailable")
+        else:
+            self._finish(job, status="succeeded", outcome=result.outcome, chunks_written=result.chunks_written)
 
     def _retry_later(self, job: IngestJob, delay: float) -> None:
         def requeue() -> None:

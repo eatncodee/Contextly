@@ -10,7 +10,7 @@ from contextly.config import Settings
 from contextly.interfaces.api import create_app
 from support import finish
 
-ALICE, BOB, OTHER = ({"x-api-key": f"{name}-key-0123456789abc"} for name in ("alice", "bob", "other"))
+ALICE, BOB, OTHER, TWIN = ({"x-api-key": f"{name}-key-0123456789abc"} for name in ("alice", "bob", "other", "twin"))
 
 
 @pytest.fixture
@@ -21,6 +21,7 @@ def client(tmp_path):
             {
                 ALICE["x-api-key"]: {"tenant": "acme", "name": "alice", "write": True},
                 BOB["x-api-key"]: {"tenant": "acme", "name": "bob", "write": True},
+                TWIN["x-api-key"]: {"tenant": "acme", "name": "alice", "write": True},
                 OTHER["x-api-key"]: {"tenant": "globex", "name": "alice", "write": True},
             }
         ),
@@ -60,7 +61,7 @@ def test_only_the_key_that_uploaded_can_see_the_job(client):
     accepted = _upload(client, ALICE)
     finish(client, accepted, ALICE)
     url = accepted.json()["status_url"]
-    assert [client.get(url, headers=who).status_code for who in (ALICE, BOB, OTHER)] == [200, 404, 404]
+    assert [client.get(url, headers=who).status_code for who in (ALICE, BOB, OTHER, TWIN)] == [200, 404, 404, 404]
     assert client.get(url).status_code == 401
     assert client.get("/jobs/nope", headers=ALICE).status_code == 404
 

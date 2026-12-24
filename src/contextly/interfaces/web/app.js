@@ -20,6 +20,7 @@ let chats = loadChats();
 let currentId = chats[0]?.id || createChat().id;
 let pendingFiles = [];
 let busy = false;
+let uploading = false;
 
 function loadChats() {
   try {
@@ -101,16 +102,17 @@ drop.addEventListener("drop", (event) => {
 function stageFiles(list) {
   const next = [...(list || [])].filter((file) => file && file.name);
   pendingFiles = next;
-  uploadGo.disabled = next.length === 0 || busy;
+  uploadGo.disabled = next.length === 0 || uploading;
   uploadLog.replaceChildren();
   next.forEach((file) => uploadLog.append(logLine(file.name, "ready")));
 }
 
 uploadGo.addEventListener("click", async () => {
-  if (!pendingFiles.length || busy) return;
-  busy = true;
+  if (!pendingFiles.length || uploading) return;
+  uploading = true;
   uploadGo.disabled = true;
   const files = pendingFiles;
+  pendingFiles = [];
   const rows = [...uploadLog.children];
   const jobs = [];
   for (const [index, file] of files.entries()) {
@@ -133,9 +135,8 @@ uploadGo.addEventListener("click", async () => {
     }
   }
   await Promise.all(jobs);
-  busy = false;
-  pendingFiles = [];
-  uploadGo.disabled = true;
+  uploading = false;
+  uploadGo.disabled = pendingFiles.length === 0;
   await refreshLibrary();
 });
 

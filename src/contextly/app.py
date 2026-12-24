@@ -6,7 +6,8 @@ index themselves.
 
 from __future__ import annotations
 
-import shutil
+import contextlib
+import re
 import threading
 import time
 import uuid
@@ -25,20 +26,17 @@ from contextly.generation.rewrite import build_rewriter
 from contextly.indexing.base import SourceForbidden, open_store
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
-from contextly.ingestion.loaders import document_id, file_type_for
+from contextly.ingestion.loaders import check_filename, document_id, file_type_for
 from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path
 from contextly.ingestion.strategies import build_chunker
 from contextly.jobs.base import IngestJob, JobQueue, JobResult, JobStatus, build_job_queue
-from contextly.jobs.runner import discard, run_job
+from contextly.jobs.runner import IndexParts, discard, run_job
 from contextly.logs import get_logger
 from contextly.observability import QueryObserver
 from contextly.retrieval.base import build_retriever
 from contextly.security import Principal, scope
 
 logger = get_logger(__name__)
-
-# Longer than any queue keeps a job, so only files whose job is gone are swept.
-_ORPHANED_UPLOAD_SECONDS = 8 * 24 * 3600
 
 
 class ProductionRAG:
@@ -116,7 +114,7 @@ class ProductionRAG:
         with self._jobs_lock:
             if self._jobs is None:
                 self._jobs = build_job_queue(self.settings, self.run_job)
-                _sweep_uploads(self.settings.upload_dir)
+                _sweep_uploads(self.settings.upload_dir, self._jobs.orphaned_after_seconds)
             return self._jobs
 
     def submit_upload(
@@ -133,6 +131,7 @@ class ProductionRAG:
         Anything that can be refused now is refused now. The version taken here
         is what makes the latest upload win, whatever order the jobs finish in.
         """
+        check_filename(source)
         file_type_for(Path(source))
         if writer_groups is not None and not self.store.can_replace(source, principal.tenant, writer_groups):
             raise SourceForbidden(f"{source} exists with an ACL you cannot read")
@@ -169,7 +168,7 @@ class ProductionRAG:
 
     def run_job(self, job: IngestJob) -> JobResult:
         try:
-            return run_job(job, self.settings, self.store, self.embedder, self.chunker)
+            return run_job(job, self.settings, lambda: IndexParts(self.store, self.embedder, self.chunker))
         finally:
             self.retriever.invalidate()
 
@@ -249,17 +248,22 @@ class ProductionRAG:
 
 
 def _job_owner(principal: Principal) -> str:
-    return f"{principal.tenant}/{principal.key_id}"
+    return principal.key_digest or "anonymous"
 
 
-def _sweep_uploads(root: Path) -> None:
-    """Remove uploads whose job no longer exists, left by a process that died."""
-    if not root.is_dir():
-        return
-    cutoff = time.time() - _ORPHANED_UPLOAD_SECONDS
-    for folder in root.iterdir():
-        if folder.is_dir() and folder.stat().st_mtime < cutoff:
-            shutil.rmtree(folder, ignore_errors=True)
+def _sweep_uploads(root: Path, max_age_seconds: float) -> None:
+    """Remove uploads whose job no longer exists, left by a process that died.
+
+    Only touches what `submit_upload` creates: `UPLOAD_DIR` may be set to a
+    folder that also holds other data.
+    """
+    cutoff = time.time() - max_age_seconds
+    for path in root.glob("*/upload.*"):
+        folder = path.parent
+        with contextlib.suppress(OSError):  # another process may be sweeping too
+            if re.fullmatch(r"[0-9a-f]{32}", folder.name) and not folder.is_symlink() and path.stat().st_mtime < cutoff:
+                path.unlink()
+                folder.rmdir()
 
 
 def _retrieved_sections(chunks: list[RetrievedChunk]) -> list[str]:

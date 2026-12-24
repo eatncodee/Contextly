@@ -99,3 +99,11 @@ is present.
   `jobs/runner.py` `INGEST_SETTINGS`, and `INGEST_REVISION` raised when ingest
   code changes what is stored. `tests/jobs/test_runner.py` fails until a new
   setting is classified.
+- A cleanup deleted every old folder in a configurable directory. Delete only
+  what the code itself created, matched by name and content. Checked by
+  `tests/jobs/test_uploads.py`.
+- A store kept one Postgres connection forever, so one restart broke every
+  later request. In `pgvector.py`, use `_reading()` and `_writing()`, which
+  reconnect. Checked by `tests/indexing/test_pgvector_reconnect.py`.
+- Two API keys can share a name. Identify a caller by `Principal.key_digest`,
+  never by `key_id`. Checked by `tests/interfaces/test_jobs_api.py`.

@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
+import psycopg
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
@@ -19,10 +20,10 @@ from contextly.app import ProductionRAG
 from contextly.config import Settings
 from contextly.indexing.base import SourceForbidden
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
-from contextly.ingestion.loaders import UnsupportedFileType
+from contextly.ingestion.loaders import InvalidFilename, UnsupportedFileType
 from contextly.jobs.base import ERROR_MESSAGES, QueueFull, QueueUnavailable
 from contextly.logs import bind, get_logger, log_context
-from contextly.resilience import TokenBucket
+from contextly.resilience import TokenBucket, TransientError
 from contextly.security import KeyRing, Principal
 
 logger = get_logger(__name__)
@@ -107,7 +108,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             if keys is None
             else getattr(request.state, "key_principal", None) or keys.resolve(request.headers.get("x-api-key"))
         )
-        bucket = address if found is None or keys is None else f"key:{found.key_id}"
+        bucket = address if found is None or keys is None else f"key:{found.key_digest}"
         if not (limiter if found is None else allowance).allow(bucket):
             bind(reason="rate_limit")
             raise HTTPException(status_code=429, detail="rate limit exceeded")
@@ -122,6 +123,13 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             bind(reason="read_only_key")
             raise HTTPException(status_code=403, detail="this API key cannot modify the index")
         return caller
+
+    @app.exception_handler(TransientError)
+    @app.exception_handler(psycopg.OperationalError)
+    async def dependency_down(_: Request, exc: Exception) -> JSONResponse:
+        # Starlette calls this inside its `except`, so the traceback is there to log.
+        logger.exception("dependency.unavailable", error_type=type(exc).__name__)  # noqa: LOG004
+        return JSONResponse({"detail": "a service is unavailable; try again later"}, 503, {"retry-after": "30"})
 
     @app.get("/health")
     def health() -> dict:
@@ -167,7 +175,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         except SourceForbidden as exc:
             bind(reason="source_forbidden")
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except UnsupportedFileType as exc:
+        except (UnsupportedFileType, InvalidFilename) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except QueueFull as exc:
             bind(reason="queue_full")

@@ -15,7 +15,7 @@ from contextly.security import Principal
 
 # Reviewed as not changing what an upload stores. A new setting must go here or in INGEST_SETTINGS.
 UNRELATED = {
-    "gemini_api_key", "chat_model", "gemini_base_url", "chroma_path", "database_url", "vector_store", "collection_name",
+    "gemini_api_key", "chroma_path", "database_url", "vector_store", "collection_name",
     "top_k", "candidate_k", "hnsw_space", "hnsw_m", "hnsw_construction_ef", "hnsw_search_ef", "rerank_semantic_weight",
     "rerank_bm25_weight", "rerank_section_weight", "mmr_lambda", "query_rewrite", "retriever", "reranker", "generator",
     "answer_prompt", "rewrite_prompt", "rrf_k", "embedding_cache_path", "agent_planner", "agent_max_steps",
@@ -94,10 +94,11 @@ def test_an_unchanged_upload_still_beats_a_different_one_accepted_before_it(rag,
 
 def test_running_a_finished_job_again_changes_nothing(rag, tmp_path):
     job = _job(rag, tmp_path, b"# A\n\nfirst")
-    rag.run_job(job)
-    Path(job.path).parent.mkdir()
-    Path(job.path).write_bytes(b"# A\n\nfirst")
-    assert rag.run_job(job).outcome == "unchanged"
+    first = rag.run_job(job)
+    assert not Path(job.path).exists()
+    assert rag.run_job(job) == first  # a worker killed after writing runs again without its file
+    rag.run_job(_job(rag, tmp_path, b"# A\n\nsecond"))
+    assert rag.run_job(job).outcome == "superseded"
 
 
 @pytest.mark.parametrize(

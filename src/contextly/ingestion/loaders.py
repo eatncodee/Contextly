@@ -22,6 +22,21 @@ class UnreadableFile(ValueError):
     """The bytes are not a valid file of their type. Trying again cannot help."""
 
 
+class InvalidFilename(ValueError):
+    pass
+
+
+# The usual limit of a file system. Longer names also do not fit a Postgres index entry.
+MAX_FILENAME_BYTES = 255
+
+
+def check_filename(name: str) -> None:
+    if len(name.encode("utf-8", "surrogatepass")) > MAX_FILENAME_BYTES:
+        raise InvalidFilename(f"The filename is longer than {MAX_FILENAME_BYTES} bytes.")
+    if any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in name):
+        raise InvalidFilename("The filename contains control characters.")
+
+
 def document_id(source: str) -> str:
     """Stable id for a source name. Logs carry this instead of the filename."""
     return sha256_text(source)[:16]
@@ -53,6 +68,8 @@ def load_bytes(filename: str, content: bytes) -> LoadedDocument:
         raise UnsupportedFileType(
             f"Unsupported file type '{suffix}'. Supported: PDF, DOCX, TXT, MD."
         )
+    # Postgres text cannot hold NUL, and PDFs do contain it.
+    pages = [Page(number=page.number, text=page.text.replace("\0", "")) for page in pages]
     source = Path(filename).name
     return LoadedDocument(
         source=source,

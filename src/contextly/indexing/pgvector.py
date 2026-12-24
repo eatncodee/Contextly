@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
+import psycopg
 from pgvector import Vector
+from pgvector.psycopg import register_vector
 from psycopg import sql
 from psycopg.types.json import Json
 
@@ -46,11 +50,12 @@ class PgVectorStore:
         self._open_collection()
 
     def _connect(self) -> None:
-        import psycopg
+        self._conn = self._dial()
+        self._write_conn = self._dial()
 
+    def _dial(self) -> psycopg.Connection:
         try:
-            self._conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
-            self._write_conn = psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
+            return psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
         except psycopg.Error as exc:
             kind = TransientError if isinstance(exc, psycopg.OperationalError) else RuntimeError
             raise kind(
@@ -58,9 +63,34 @@ class PgVectorStore:
                 "Check DATABASE_URL and that Postgres is reachable."
             ) from None  # psycopg quotes a malformed URL, password included
 
-    def _open_collection(self) -> None:
-        from pgvector.psycopg import register_vector
+    @contextmanager
+    def _reading(self) -> Iterator[psycopg.Connection]:
+        with self._lock:
+            self._conn = self._live(self._conn)
+            yield self._conn
 
+    @contextmanager
+    def _writing(self) -> Iterator[psycopg.Cursor]:
+        """One transaction on the write connection."""
+        with self._write_lock:
+            self._write_conn = self._live(self._write_conn)
+            with self._write_conn.transaction(), self._write_conn.cursor() as cursor:
+                yield cursor
+
+    def _live(self, conn: psycopg.Connection) -> psycopg.Connection:
+        """`conn`, or a new connection when Postgres has closed it, for example by restarting."""
+        try:
+            # Reads what the server already sent, a goodbye included, without a round trip.
+            conn.pgconn.consume_input()
+            conn.pgconn.consume_input()
+        except psycopg.OperationalError:
+            conn.close()
+        if conn.closed:
+            conn = self._dial()
+            register_vector(conn)
+        return conn
+
+    def _open_collection(self) -> None:
         # `IF NOT EXISTS` is not safe against another process creating the same
         # object, and the API and its workers start together on an empty database.
         with self._lock, self._conn.transaction():
@@ -70,8 +100,6 @@ class PgVectorStore:
         register_vector(self._write_conn)
 
     def _open_collection_locked(self) -> None:
-        from pgvector.psycopg import register_vector
-
         try:
             self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         except Exception as exc:
@@ -192,8 +220,8 @@ class PgVectorStore:
             )
 
     def index_metadata(self) -> dict:
-        with self._lock:
-            row = self._conn.execute(
+        with self._reading() as conn:
+            row = conn.execute(
                 """
                 SELECT embedding_provider, embedding_dim, ann_space, ann_m,
                        ann_construction_ef, ann_search_ef
@@ -220,8 +248,8 @@ class PgVectorStore:
         }
 
     def count(self) -> int:
-        with self._lock:
-            row = self._conn.execute(
+        with self._reading() as conn:
+            row = conn.execute(
                 sql.SQL("SELECT COUNT(*) FROM {}").format(sql.Identifier(self._table))
             ).fetchone()
         return int(row[0] if row else 0)
@@ -232,8 +260,8 @@ class PgVectorStore:
         if self.count() == 0:
             return []
         where_sql, where_params = MetadataFilter(tenant=tenant, groups=groups).to_sql()
-        with self._lock:
-            rows = self._conn.execute(
+        with self._reading() as conn:
+            rows = conn.execute(
                 sql.SQL(
                     """
                     SELECT metadata->>'source' AS source,
@@ -267,7 +295,7 @@ class PgVectorStore:
     def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         if not chunks:
             return
-        with self._write_lock, self._write_conn.transaction(), self._write_conn.cursor() as cursor:
+        with self._writing() as cursor:
             self._insert(cursor, chunks, embeddings)
             self._bump(cursor)
 
@@ -292,14 +320,14 @@ class PgVectorStore:
             cursor.executemany(statement, rows)
 
     def next_version(self) -> int:
-        with self._lock:
-            row = self._conn.execute("SELECT nextval('contextly_source_versions')").fetchone()
+        with self._reading() as conn:
+            row = conn.execute("SELECT nextval('contextly_source_versions')").fetchone()
         assert row is not None
         return int(row[0])
 
     def source_state(self, source: str, tenant: str) -> SourceState | None:
-        with self._lock:
-            row = self._conn.execute(
+        with self._reading() as conn:
+            row = conn.execute(
                 "SELECT version, fingerprint FROM contextly_sources"
                 " WHERE collection = %s AND tenant = %s AND source = %s",
                 (self._table, tenant, source),
@@ -307,7 +335,7 @@ class PgVectorStore:
         return SourceState(int(row[0]), str(row[1])) if row else None
 
     def can_replace(self, source: str, tenant: str, groups: tuple[str, ...]) -> bool:
-        with self._lock, self._conn.cursor() as cursor:
+        with self._reading() as conn, conn.cursor() as cursor:
             return self._can_replace(cursor, source, tenant, groups)
 
     def _can_replace(self, cursor, source: str, tenant: str, groups: tuple[str, ...]) -> bool:
@@ -316,8 +344,8 @@ class PgVectorStore:
         return self._matching(cursor, owned) == self._matching(cursor, visible)
 
     def confirm_source(self, source: str, tenant: str, version: int, fingerprint: str) -> bool:
-        with self._write_lock:
-            cursor = self._write_conn.execute(
+        with self._writing() as cursor:
+            cursor.execute(
                 "UPDATE contextly_sources SET version = %s WHERE collection = %s AND tenant = %s"
                 " AND source = %s AND fingerprint = %s AND version <= %s",
                 (version, self._table, tenant, source, fingerprint, version),
@@ -334,7 +362,7 @@ class PgVectorStore:
         fingerprint: str = "",
         writer_groups: tuple[str, ...] | None = None,
     ) -> WriteOutcome:
-        with self._write_lock, self._write_conn.transaction(), self._write_conn.cursor() as cursor:
+        with self._writing() as cursor:
             self._lock_source(cursor, source, tenant)
             if writer_groups is not None and not self._can_replace(cursor, source, tenant, writer_groups):
                 raise SourceForbidden(f"{source} exists with an ACL you cannot read")
@@ -356,7 +384,7 @@ class PgVectorStore:
         deleted = 0
         with self._write_lock:
             for owner in [tenant] if tenant is not None else self._tenants_of(source):
-                with self._write_conn.transaction(), self._write_conn.cursor() as cursor:
+                with self._writing() as cursor:
                     self._lock_source(cursor, source, owner or "")
                     if self._written_after(cursor, source, owner or "", version):
                         continue
@@ -371,13 +399,14 @@ class PgVectorStore:
 
     def _tenants_of(self, source: str) -> list[str | None]:
         """`None` stands for chunks stored before chunks had a tenant."""
-        rows = self._write_conn.execute(
-            sql.SQL("SELECT DISTINCT metadata->>'tenant_id' FROM {} WHERE metadata->>'source' = %s ORDER BY 1").format(
-                sql.Identifier(self._table)
-            ),
-            (source,),
-        ).fetchall()
-        return [row[0] for row in rows]
+        with self._writing() as cursor:
+            cursor.execute(
+                sql.SQL("SELECT DISTINCT metadata->>'tenant_id' FROM {} WHERE metadata->>'source' = %s ORDER BY 1").format(
+                    sql.Identifier(self._table)
+                ),
+                (source,),
+            )
+            return [row[0] for row in cursor.fetchall()]
 
     def _written_after(self, cursor, source: str, tenant: str, version: int) -> bool:
         cursor.execute(
@@ -422,8 +451,8 @@ class PgVectorStore:
         )
 
     def revision(self) -> int:
-        with self._lock:
-            row = self._conn.execute(
+        with self._reading() as conn:
+            row = conn.execute(
                 "SELECT revision FROM contextly_revisions WHERE name = %s", (self._table,)
             ).fetchone()
         return int(row[0]) if row else 0
@@ -438,7 +467,7 @@ class PgVectorStore:
     def reset(self) -> Path:
         """Drop this collection's table. Other collections in the database stay."""
         with self._write_lock, self._lock:
-            with self._write_conn.transaction(), self._write_conn.cursor() as cursor:
+            with self._writing() as cursor:
                 cursor.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(self._table)))
                 cursor.execute("DELETE FROM contextly_collections WHERE name = %s", (self._table,))
                 cursor.execute("DELETE FROM contextly_sources WHERE collection = %s", (self._table,))
@@ -475,16 +504,16 @@ class PgVectorStore:
         )
         params: list[object] = [embedding, *where_params, embedding, limit]
         relaxed = bool(where_sql) and self._iterative_scan
-        with self._lock, self._conn.transaction():
+        with self._reading() as conn, conn.transaction():
             ef_search = int(self.settings.hnsw_search_ef)
-            self._conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search}")
+            conn.execute(f"SET LOCAL hnsw.ef_search = {ef_search}")
             if relaxed:
                 # Without this, HNSW returns ef_search neighbors and the WHERE
                 # clause filters them afterwards, so a small tenant or ACL slice
                 # can come back short or empty. Iterative scans keep walking the
                 # graph until enough rows pass the filter (pgvector >= 0.8).
-                self._conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
-            rows = self._conn.execute(statement, params).fetchall()
+                conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+            rows = conn.execute(statement, params).fetchall()
         if relaxed:
             # relaxed_order does not guarantee distance order; sort in Python.
             rows = sorted(rows, key=lambda row: float(row[3]) if row[3] is not None else 1.0)
@@ -507,8 +536,8 @@ class PgVectorStore:
             table=sql.Identifier(self._table),
             where=sql.SQL("WHERE " + where_sql) if where_sql else sql.SQL(""),
         )
-        with self._lock:
-            rows = self._conn.execute(statement, where_params).fetchall()
+        with self._reading() as conn:
+            rows = conn.execute(statement, where_params).fetchall()
         return [
             RetrievedChunk(id=str(chunk_id), text=document or "", metadata=_metadata(metadata), score=0.0)
             for chunk_id, document, metadata in rows

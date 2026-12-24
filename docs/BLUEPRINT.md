@@ -327,7 +327,7 @@ own limit, ten times the request limit.
 | Outcome | Meaning |
 | --- | --- |
 | `indexed` | The document was replaced with this upload |
-| `unchanged` | Same content, ACL, and ingest settings as the index, so nothing was written and the document keeps its dates |
+| `unchanged` | Same content, ACL, and ingest settings as the index, so nothing was written and the document keeps its dates. Chroma forgets this when the server restarts |
 | `superseded` | A later upload or delete already won |
 
 `jobs/runner.py` runs a job the same way for every queue. Its fingerprint
@@ -345,8 +345,9 @@ appears.
 
 `JOB_QUEUE=local` (the default) uses one thread inside the server and needs no
 other service. Stopping the server finishes the running job and drops the
-rest. Uploads wait in `UPLOAD_DIR` under a fixed name and are deleted when
-their job ends. The CLI `ingest` command does not use the queue.
+rest; a job still running after 30 seconds is abandoned. Uploads wait in
+`UPLOAD_DIR` under a fixed name and are deleted when their job ends. If the
+server is killed, they stay until it next starts at least a day later. The CLI `ingest` command does not use the queue.
 
 ## Phase 2 — generation
 
@@ -620,6 +621,7 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 | Event | When |
 | --- | --- |
 | `http.request`, `http.failed` | Each request with route template, status, duration, and rejection `reason`. `/health` and `/static` successes are DEBUG. |
+| `dependency.unavailable` | A request answered 503 because the database or a model was down |
 | `job.queued`, `job.succeeded`, `job.attempt_failed`, `job.failed`, `job.dropped` | Each upload, with `job_id` and the `request_id` that sent it |
 | `ingest.finished`, `ingest.failed` | Each file, with load, chunk, embed, and write time |
 | `query.finished` | Each query, with stage times, guard outcome, and top score |
