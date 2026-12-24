@@ -72,7 +72,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/contextly_test
           REDIS_URL: redis://localhost:6379/0
-        run: uv run --no-sync python scripts/crash_test.py --documents 30 --timeout 240
+        run: uv run --no-sync python scripts/crash_test.py --documents 40 --kill-every 1 --timeout 240
 
   quality-gate:
     needs: checks

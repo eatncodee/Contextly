@@ -113,3 +113,15 @@ is present.
   `jobs/redis_queue.py` depend on each other. Checked by
   `test_a_dead_workers_job_restarts_within_three_minutes`; also run
   `scripts/crash_test.py` after changing them.
+- We claimed JSON payloads stop code execution from Redis, but RQ imports any
+  function name it finds there. Treat everything read from Redis as untrusted:
+  workers run `execute` only and build file paths themselves. Checked by
+  `test_a_worker_runs_no_other_function_named_in_redis` and
+  `test_a_job_cannot_point_a_worker_at_another_file`.
+- RQ can drop a job when a process or Redis stops between two of its writes.
+  `_reconcile` in `jobs/redis_queue.py` finds such jobs, so keep every accepted
+  job in its open-jobs set. Checked by
+  `test_a_job_that_rq_no_longer_holds_is_restarted`.
+- The crash test passed with no kills and with leaked files. A test that causes
+  faults must fail when too few happened. Checked by `--min-kills` in
+  `scripts/crash_test.py`.
