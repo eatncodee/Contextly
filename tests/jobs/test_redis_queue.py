@@ -63,6 +63,7 @@ class Harness:
             embedding_provider="local-hash", vector_store="pgvector", database_url=os.environ["DATABASE_URL"],
             collection_name=collection, generator="extractive", job_queue="redis",
             redis_url=os.environ["REDIS_URL"], upload_dir=tmp_path / "uploads", max_queued_jobs=3,
+            rate_limit_per_minute=100_000,  # these tests poll fast, and all share one address
         )
         self.client = TestClient(create_app(self.settings), raise_server_exceptions=False)
         self.rag = self.client.app.state.rag  # type: ignore[attr-defined]
