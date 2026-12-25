@@ -161,7 +161,13 @@ sentence boundary, then overlap by a fixed number of characters inside that
 same section. A heading with no text under it and no heading below it becomes a
 chunk of its own, because it may carry the information ("Closed on Sundays"),
 but once for each section path, because a page header can repeat on every page.
-A line over 200 characters, or without a letter or digit, is never a heading.
+A line over 200 characters, or without a letter or digit, is never a heading,
+and neither is a line in a fenced code block (`~~~` fences count in Markdown
+only). A stray fence is handled as well as it can be told apart. If a bare fence
+follows, the two look like one block, and headings between them are missed. An
+opening fence with a language, inside an open block of the same kind, starts the
+block again, so comments before it can be taken for headings. After an unclosed
+fence that is longer or of the other kind, so can comments in later blocks.
 A heading that only introduces others is in their section paths instead. When a
 strategy other than `section` puts several short sections in one chunk, only one
 of their headings is in its text; the others are in `section_titles` alone, so
