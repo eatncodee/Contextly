@@ -293,8 +293,10 @@ A collection still records `embedding_provider` and `embedding_dim`.
 `IndexMismatch` is raised for either store when those differ. `compare`
 writes a temporary collection name, so a metric run does not replace the
 caller's documents. On pgvector, every evaluation drops its temporary table and
-all records of it when it ends, also after an error. A killed process leaves
-its `ctx_sbx_*` or `ctx_compare_*` table, which must be dropped by hand.
+all records of it when it ends, also after an error. If the drop fails, or waits
+10 seconds for another session, it logs `sandbox.drop_failed` and the run keeps
+its result. A failed drop or a killed process leaves a `ctx_sbx_*` or
+`ctx_compare_*` table, which must be dropped by hand.
 
 ### Replacing a source
 
@@ -676,7 +678,7 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 | `answer.degraded`, `answer.model_failed`, `llm.retry` | The model path retried or fell back |
 | `breaker.opened`, `breaker.half_open`, `breaker.closed` | Circuit changes |
 | `agent.finished`, `agent.tool_failed`, `agent.planner_failed` | Agent runs |
-| `app.ready`, `index.reset`, `source.deleted`, `sandbox.expired`, `auth.disabled` | Lifecycle |
+| `app.ready`, `index.reset`, `source.deleted`, `sandbox.expired`, `sandbox.drop_failed`, `auth.disabled` | Lifecycle |
 
 Logs never hold questions, answers, document text, filenames, API keys, or
 connection strings. A document appears as `doc_id`, a hash of its source name.

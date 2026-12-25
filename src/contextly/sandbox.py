@@ -70,7 +70,7 @@ def sandbox(
     finally:
         stop.set()
         try:
-            for settings in {item.database_url: item for item in box.used}.values():
+            for settings in {(item.resolved_vector_store(), item.database_url): item for item in box.used}.values():
                 drop_temporary_collection(settings)
         finally:
             shutil.rmtree(box.path, ignore_errors=True)

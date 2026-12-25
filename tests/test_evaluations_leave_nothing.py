@@ -16,6 +16,7 @@ from contextly.compare import evaluate_chunker
 from contextly.config import Settings
 from contextly.domain import IncompleteCorpus
 from contextly.optimize import _Variants
+from contextly.sandbox import sandbox
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="DATABASE_URL is not set")
 
@@ -78,3 +79,70 @@ def test_an_evaluation_leaves_only_the_callers_documents(url, tmp_path, evaluate
         evaluate(settings, corpus, tmp_path / "sandboxes")
     assert _state(url) == before
     assert own.store.count() == 1
+
+
+def _pgvector(url: str) -> Settings:
+    return Settings(embedding_provider="local-hash", vector_store="pgvector", database_url=url, generator="extractive")
+
+
+def test_an_interrupted_write_does_not_block_the_cleanup(url, tmp_path):
+    """Ctrl-C in the middle of a statement leaves the connection inside its transaction."""
+    ProductionRAG(_pgvector(url))
+    before = _state(url)
+    with sandbox(root=tmp_path / "sandboxes") as box:
+        rag = ProductionRAG(box.settings(_pgvector(url)))
+        rag.store._write_conn.execute("BEGIN")
+        rag.store._write_conn.execute(sql.SQL("SELECT FROM {}").format(sql.Identifier(rag.store._table)))
+    assert _state(url) == before
+
+
+def test_another_session_cannot_hold_up_the_cleanup(url, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr("contextly.indexing.pgvector._DROP_WAIT", "200ms")
+    with psycopg.connect(url) as other, sandbox(root=tmp_path / "sandboxes") as box:
+        rag = ProductionRAG(box.settings(_pgvector(url)))
+        other.execute(sql.SQL("SELECT FROM {}").format(sql.Identifier(rag.store._table)))
+    assert "sandbox.drop_failed" in [record.message for record in caplog.records]
+
+
+def test_the_cleanup_needs_no_connection_beyond_those_of_the_run(url, tmp_path):
+    role = f"limited_{uuid.uuid4().hex[:8]}"
+    ProductionRAG(_pgvector(url))
+    before = _state(url)
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD 'test' CONNECTION LIMIT 2").format(sql.Identifier(role)))
+        admin.execute(sql.SQL("GRANT ALL ON SCHEMA public TO {}").format(sql.Identifier(role)))
+        admin.execute(sql.SQL("GRANT ALL ON ALL TABLES IN SCHEMA public TO {}").format(sql.Identifier(role)))
+        admin.execute(sql.SQL("GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO {}").format(sql.Identifier(role)))
+        try:
+            with sandbox(root=tmp_path / "sandboxes") as box:
+                rag = ProductionRAG(box.settings(_pgvector(conninfo.make_conninfo(url, user=role, password="test"))))
+            assert _state(url) == before
+            assert rag.store._conn.closed
+        finally:
+            admin.execute(sql.SQL("DROP OWNED BY {0}; DROP ROLE {0}").format(sql.Identifier(role)))
+
+
+def test_the_records_go_in_a_schema_other_than_public(url, tmp_path):
+    with psycopg.connect(url) as admin:
+        admin.execute("CREATE SCHEMA app")
+    own = conninfo.make_conninfo(url, options="-csearch_path=app,public")
+    ProductionRAG(_pgvector(own))
+    before = _state(own)
+    with sandbox(root=tmp_path / "sandboxes") as box:
+        ProductionRAG(box.settings(_pgvector(own)))
+    assert _state(own) == before
+
+
+def test_a_run_that_also_used_chroma_cleans_up_postgres(url, tmp_path):
+    ProductionRAG(_pgvector(url))
+    before = _state(url)
+    with sandbox(root=tmp_path / "sandboxes") as box:
+        ProductionRAG(box.settings(_pgvector(url)))
+        box.settings(Settings(vector_store="chroma", database_url=url))
+    assert _state(url) == before
+
+
+def test_a_run_that_never_opened_its_store_logs_no_failure(url, tmp_path, caplog):
+    with sandbox(root=tmp_path / "sandboxes") as box:
+        box.settings(_pgvector(url))
+    assert not caplog.records

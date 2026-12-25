@@ -15,6 +15,9 @@ from contextly.config import Settings
 from contextly.domain import Chunk, RetrievedChunk
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
+from contextly.logs import get_logger
+
+logger = get_logger(__name__)
 
 
 class IndexMismatch(RuntimeError):
@@ -130,8 +133,15 @@ def open_store(settings: Settings, embedder: Embedder) -> VectorIndex:
 
 
 def drop_temporary_collection(settings: Settings) -> None:
-    """Remove a collection made for one run. On Chroma it is a directory, which its owner deletes."""
+    """Remove a collection made for one run. On Chroma it is a directory, which its owner deletes.
+
+    A failure is logged, not raised: it must not replace the results of the run,
+    or the error that ended it.
+    """
     if settings.resolved_vector_store() == "pgvector" and settings.database_url:
         from contextly.indexing.pgvector import drop_table
 
-        drop_table(settings.database_url, settings.collection_name)
+        try:
+            drop_table(settings.database_url, settings.collection_name)
+        except Exception:
+            logger.exception("sandbox.drop_failed", sandbox=settings.collection_name)
