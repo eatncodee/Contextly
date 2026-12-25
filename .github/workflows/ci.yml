@@ -55,6 +55,8 @@ jobs:
         with:
           path: ~/.cache/contextly/models
           key: models-bge-small-en-v1.5-ms-marco-minilm-l6-v2
+      - name: No conflict markers
+        run: "! git grep -nE '^(<{7}|>{7}) '"
       - name: Lint
         run: uv run --no-sync ruff check src tests scripts
       - name: Types
