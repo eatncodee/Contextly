@@ -6,10 +6,10 @@
   "wrong_documents": [],
   "leftover_uploads": 0,
   "workers": 4,
-  "workers_killed": 4,
+  "workers_killed": 5,
   "children_killed": 4,
-  "jobs_retried": 7,
+  "jobs_retried": 9,
   "max_attempts": 2,
-  "seconds": 101.5,
-  "seconds_from_last_kill_to_last_job": 84.1
+  "seconds": 99.6,
+  "seconds_from_last_kill_to_last_job": 80.1
 }
