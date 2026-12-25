@@ -21,11 +21,15 @@ from contextly.generation.rewrite import build_rewriter
 from contextly.indexing.base import open_store
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
+from contextly.ingestion.loaders import document_id
 from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path, source_lock
 from contextly.ingestion.strategies import build_chunker
+from contextly.logs import get_logger
 from contextly.observability import QueryObserver
 from contextly.retrieval.base import build_retriever
 from contextly.security import Principal, scope
+
+logger = get_logger(__name__)
 
 
 class ProductionRAG:
@@ -42,6 +46,16 @@ class ProductionRAG:
         self.observer = QueryObserver(self.settings)
         self.chunker = build_chunker(self.settings.chunker, self.settings, self.embedder)
         self.rewriter = build_rewriter(self.settings)
+        logger.info(
+            "app.ready",
+            profile=self.settings.profile or "env",
+            store=self.settings.resolved_vector_store(),
+            embedder=self.embedder.name,
+            chunker=self.chunker.name,
+            retriever=self.retriever.name,
+            reranker=self.reranker.name,
+            generator=self.generator.name,
+        )
 
     def describe(self) -> dict[str, str]:
         """Which implementation runs each stage. Recorded on every answer."""
@@ -59,6 +73,7 @@ class ProductionRAG:
     def reset(self) -> Path:
         """Drop the active collection. Chroma removes its directory. pgvector drops its table."""
         path = self.store.reset()
+        logger.warning("index.reset", store=self.settings.resolved_vector_store())
         self.retriever.invalidate()
         return path
 
@@ -91,6 +106,7 @@ class ProductionRAG:
         with source_lock(tenant or DEFAULT_TENANT, source):
             deleted = self.store.delete_source(source, tenant=tenant, groups=groups)
         self.retriever.invalidate()
+        logger.info("source.deleted", doc_id=document_id(source), tenant=tenant or "all", chunks=deleted)
         return deleted
 
     def query(

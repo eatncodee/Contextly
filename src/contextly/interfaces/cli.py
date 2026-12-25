@@ -12,6 +12,7 @@ from contextly.app import ProductionRAG
 from contextly.compare import evaluate_chunker, record_chunker_result
 from contextly.config import load_settings
 from contextly.indexing.filters import MetadataFilter, parse_filter_expression
+from contextly.logs import configure_logging
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -196,6 +197,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.profile and not args.profile.exists():
         parser.error(f"profile not found: {args.profile}")
     settings = load_settings(args.profile)
+    # One-shot commands stay quiet unless asked: `bench` alone would log 160 queries per profile.
+    default_level = "INFO" if args.command == "serve" else "WARNING"
+    try:
+        configure_logging(settings.log_level or default_level, settings.log_format)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.command in {"bench", "gate", "agent-eval", "optimize"} and settings.embedding_cache_path is None:
         settings = replace(settings, embedding_cache_path=Path(".contextly/embeddings.db"))
     if args.command == "bench":
@@ -369,7 +376,9 @@ def main(argv: list[str] | None = None) -> None:
 
         from contextly.interfaces.api import create_app
 
-        uvicorn.run(create_app(rag=rag), host=args.host, port=args.port)
+        # RequestLog writes the access line. Uvicorn's own would print raw paths, which contain filenames,
+        # and its WebSocket line ignores access_log, so upgrades are off: there are no such routes.
+        uvicorn.run(create_app(rag=rag), host=args.host, port=args.port, log_config=None, access_log=False, ws="none")
 
 
 def _golden_check(golden: Path, corpus: Path) -> None:

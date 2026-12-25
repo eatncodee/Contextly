@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import logging
+import re
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -19,10 +20,11 @@ from contextly.config import Settings
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
 from contextly.ingestion.loaders import UnsupportedFileType
 from contextly.ingestion.pipeline import SourceForbidden
+from contextly.logs import bind, get_logger, log_context
 from contextly.resilience import TokenBucket
 from contextly.security import KeyRing, Principal
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
@@ -55,7 +57,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
     app.state.rag = rag
     keys = KeyRing.from_file(rag.settings.api_keys_file) if rag.settings.api_keys_file else None
     if keys is None:
-        logger.warning("API_KEYS_FILE is not set: every request runs as the anonymous public tenant")
+        logger.warning("auth.disabled", reason="api_keys_file_unset", tenant=Principal().tenant)
     limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 60, capacity=rag.settings.rate_limit_per_minute)
     # Bodies are parsed before the per-key limit runs, so requests that will
     # fail auth get a cheap per-IP bucket here first. Valid keys skip it; their
@@ -64,20 +66,18 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
-        request.state.request_id = request_id
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > rag.settings.max_upload_bytes:
-            return JSONResponse({"detail": "request body too large"}, status_code=413, headers={"x-request-id": request_id})
+            bind(reason="body_too_large")
+            return JSONResponse({"detail": "request body too large"}, status_code=413)
         address = f"ip:{request.client.host if request.client else 'unknown'}"
         resolved = keys.resolve(request.headers.get("x-api-key")) if keys is not None else None
         request.state.key_principal = resolved
         carries_body = request.method in {"POST", "PUT", "PATCH"}
         if carries_body and (keys is None or resolved is None) and not pre_limiter.allow(address):
-            return JSONResponse({"detail": "rate limit exceeded"}, status_code=429, headers={"x-request-id": request_id})
-        response = await call_next(request)
-        response.headers["x-request-id"] = request_id
-        return response
+            bind(reason="rate_limit_before_auth")
+            return JSONResponse({"detail": "rate limit exceeded"}, status_code=429)
+        return await call_next(request)
 
     def principal(request: Request) -> Principal:
         """Authenticate, then rate-limit: per key after auth, per client IP before it.
@@ -94,13 +94,17 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         )
         bucket = address if found is None or keys is None else f"key:{found.key_id}"
         if not limiter.allow(bucket):
+            bind(reason="rate_limit")
             raise HTTPException(status_code=429, detail="rate limit exceeded")
         if found is None:
+            bind(reason="bad_api_key")
             raise HTTPException(status_code=401, detail="missing or unknown API key")
+        bind(tenant=found.tenant)
         return found
 
     def writer(caller: Principal = Depends(principal)) -> Principal:
         if not caller.can_write:
+            bind(reason="read_only_key")
             raise HTTPException(status_code=403, detail="this API key cannot modify the index")
         return caller
 
@@ -131,9 +135,11 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         name = Path(file.filename or "upload.txt").name
         content = await file.read(rag.settings.max_upload_bytes + 1)
         if len(content) > rag.settings.max_upload_bytes:
+            bind(reason="body_too_large")
             raise HTTPException(status_code=413, detail="file too large")
         groups = [part.strip().lower() for part in acl.split(",") if part.strip()] or [PUBLIC_ACL]
         if keys is not None and not set(groups) <= {PUBLIC_ACL, *caller.groups}:
+            bind(reason="acl_not_allowed")
             raise HTTPException(status_code=403, detail="acl may only name your own groups or *")
         try:
             with tempfile.TemporaryDirectory() as tmp:
@@ -142,6 +148,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
                 writer_groups = caller.groups if keys is not None else None
                 report = await run_in_threadpool(rag.ingest, dest, caller.tenant, groups, writer_groups)
         except SourceForbidden as exc:
+            bind(reason="source_forbidden")
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except UnsupportedFileType as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -235,7 +242,69 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     app.add_middleware(BodyLimit, max_bytes=rag.settings.max_upload_bytes)
+    # Added last so it wraps every layer except Starlette's own 500 handler, which it stands in for.
+    app.add_middleware(RequestLog)
     return app
+
+
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_QUIET_ROUTES = frozenset({"/health", "/static"})
+
+
+class RequestLog:
+    """Give each request an id, put it on every log line and the response, and log the outcome.
+
+    The route template is logged, never the raw path: `/documents/{source}`
+    paths contain filenames. A caller's `x-request-id` is kept only when it is
+    a short plain token. An unhandled error is answered here, not re-raised, so
+    the 500 also carries the id and the server does not log it a second time.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        sent = dict(scope["headers"]).get(b"x-request-id", b"").decode("latin-1")
+        request_id = sent if _REQUEST_ID.fullmatch(sent) else uuid.uuid4().hex
+        scope.setdefault("state", {})["request_id"] = request_id
+        started = time.perf_counter()
+        status: int | str = "aborted"
+
+        async def tagged_send(message):
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                message = {**message, "headers": [*message.get("headers", []), (b"x-request-id", request_id.encode())]}
+            await send(message)
+
+        with log_context(request_id=request_id):
+            try:
+                await self.app(scope, receive, tagged_send)
+            except Exception:
+                logger.exception("http.failed", method=scope["method"], route=_route(scope))
+                if status != "aborted":
+                    raise  # the response has started; only closing the connection can signal the failure
+                body = b"Internal Server Error"
+                headers = [(b"content-type", b"text/plain; charset=utf-8"), (b"content-length", str(len(body)).encode())]
+                await tagged_send({"type": "http.response.start", "status": 500, "headers": headers})
+                await tagged_send({"type": "http.response.body", "body": body})
+            finally:
+                route = _route(scope)
+                elapsed = round((time.perf_counter() - started) * 1000, 1)
+                if route in _QUIET_ROUTES and status == 200:
+                    logger.debug("http.request", method=scope["method"], route=route, status=status, duration_ms=elapsed)
+                else:
+                    logger.info("http.request", method=scope["method"], route=route, status=status, duration_ms=elapsed)
+
+
+def _route(scope) -> str:
+    route = getattr(scope.get("route"), "path", None)
+    if route:
+        return str(route)
+    return "/static" if scope["path"].startswith("/static/") else "unmatched"
 
 
 class BodyLimit:
@@ -268,6 +337,7 @@ class BodyLimit:
                 seen += len(message.get("body", b""))
                 if seen > self.max_bytes:
                     too_large = True
+                    bind(reason="body_too_large")
                     return {"type": "http.disconnect"}
             return message
 

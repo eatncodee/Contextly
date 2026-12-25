@@ -8,11 +8,11 @@ raw client for a fake that implements `ChatClient`.
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Protocol
 
 from contextly.config import Settings
+from contextly.logs import get_logger
 from contextly.resilience import (
     Budget,
     CircuitBreaker,
@@ -22,7 +22,7 @@ from contextly.resilience import (
     estimate_tokens,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 Message = dict[str, str]
 
@@ -105,7 +105,7 @@ class ResilientChat:
         completion = call_with_retry(
             attempt,
             self._policy,
-            on_retry=lambda number, exc: logger.warning("chat retry %d after %s", number, exc),
+            on_retry=lambda number, exc: logger.warning("llm.retry", attempt=number, error_type=type(exc).__name__),
         )
         budget.charge(completion.input_tokens, completion.output_tokens)
         return completion

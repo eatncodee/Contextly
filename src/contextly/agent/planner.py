@@ -8,18 +8,18 @@ the same plan as JSON and falls back to the heuristic plan on any failure.
 
 from __future__ import annotations
 
-import logging
 import re
 from collections.abc import Sequence
 from typing import Protocol
 
 from contextly.agent.memory import Turn
 from contextly.config import Settings
+from contextly.logs import get_logger
 from contextly.prompts import load_prompt
 from contextly.registry import Registry
 from contextly.text import content_tokens, json_strings, tokenize
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _SPLIT = re.compile(r"\?\s+|;\s+|,?\s+and also\s+|\.\s+also,?\s+", re.IGNORECASE)
 _ANAPHORA = frozenset({"it", "its", "they", "them", "their", "this", "that", "these", "those", "one"})
@@ -73,7 +73,7 @@ class GeminiPlanner:
             ).text
             questions = json_strings(reply, "questions")[:3]
         except Exception:
-            logger.exception("planner call failed; using the heuristic plan")
+            logger.exception("agent.planner_failed", planner=self.name)
             questions = []
         return questions or self._fallback.plan(message, history)
 

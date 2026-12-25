@@ -8,7 +8,6 @@ bad item cannot hide the rest of the run.
 
 from __future__ import annotations
 
-import logging
 import subprocess
 import time
 from collections import defaultdict
@@ -25,9 +24,10 @@ from contextly.evaluation.diagnose import stage_of
 from contextly.evaluation.golden import GoldenItem
 from contextly.generation.generator import declines
 from contextly.indexing.filters import MetadataFilter
+from contextly.logs import get_logger
 from contextly.sandbox import DEFAULT_ROOT, Sandbox, sandbox
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 INDEX_KEYS = (
     "embedding_provider",
@@ -165,7 +165,7 @@ def score_item(rag: ProductionRAG, item: GoldenItem) -> ItemResult:
         answer = rag.query(item.question, filters=filters)
     except Exception as exc:
         result.error = f"{type(exc).__name__}: {exc}"
-        logger.warning("golden item %s failed: %s", item.id, result.error)
+        logger.exception("bench.item_failed", item_id=item.id, error_type=type(exc).__name__)
         return result
     result.latency_ms = (time.perf_counter() - started) * 1000
     result.answer = answer.answer

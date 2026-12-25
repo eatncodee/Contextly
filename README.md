@@ -15,8 +15,9 @@ the numbers fails CI.
   (32 deliberately unanswerable), evidence checked verbatim in CI.
 - **Production concerns built in.** Tenant isolation in the vector store
   filter, API keys, rate limits, per-request token and cost budgets, retries
-  with jitter, a circuit breaker, TTL sandboxes for eval runs, structured
-  query audit logs (`QUERY_LOG_PATH`) with optional Langfuse traces, and a
+  with jitter, a circuit breaker, TTL sandboxes for eval runs, structured JSON
+  logs that carry a request ID and never contain user content, opt-in query
+  audit logs (`QUERY_LOG_PATH`) with optional Langfuse traces, and a
   regression gate in CI.
 - **Autopilot.** It says *where* each question is lost (retrieval, rerank,
   refusal, citation), can search 162 pipeline configurations with

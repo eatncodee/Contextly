@@ -15,6 +15,7 @@ COPY --from=build --chown=contextly:contextly /app /app
 COPY --chown=contextly:contextly profiles ./profiles
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
+    LOG_FORMAT=json \
     CHROMA_PATH=/data/chroma \
     QUERY_LOG_PATH=/data/logs/queries.jsonl
 RUN mkdir -p /data && chown contextly:contextly /data
