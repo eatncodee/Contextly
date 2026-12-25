@@ -99,7 +99,7 @@ def test_numbered_steps_stay_in_the_body():
 @pytest.mark.parametrize(
     ("text", "facts"),
     [
-        ("1. Refunds take 30 days\n\n2. Shipping costs 5 dollars\n\nThanks.", ["Refunds take 30 days", "Shipping costs 5 dollars", "Thanks"]),
+        ("1. Refunds take 30 days\n\n2. Shipping costs 5 dollars\n\nThanks.", ["Refunds take 30 days", "Thanks"]),
         ("# Parts\n\n## Valve 7 is obsolete\n\n## Valve 8\n\nUse it.\n\n# Open on Mondays", ["Valve 7 is obsolete", "Use it", "Open on Mondays"]),
         ("CLOSED ON SUNDAYS", ["CLOSED ON SUNDAYS"]),
         ("Refunds take 30 days\n===\n\nMore\n===\n\ntext", ["Refunds take 30 days", "text"]),

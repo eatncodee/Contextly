@@ -160,7 +160,10 @@ target size becomes one chunk. Longer sections split on a paragraph or
 sentence boundary, then overlap by a fixed number of characters inside that
 same section. A heading with no text under it and no heading below it becomes a
 chunk of its own, because it may carry the information ("Closed on Sundays").
-A heading that only introduces others is in their section paths instead.
+A heading that only introduces others is in their section paths instead. When a
+strategy other than `section` puts several short sections in one chunk, only one
+of their headings is in its text; the others are in `section_titles` alone, so
+search does not see them.
 
 Each stored chunk is prefixed with `[section path]` so the embedding and the
 reader both see where the passage sits. Structured fields are still stored
