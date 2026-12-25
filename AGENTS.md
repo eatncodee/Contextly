@@ -108,8 +108,8 @@ is present.
   `test_a_file_without_text_fails_and_does_not_erase_the_document` and
   `test_docx_tables_are_read_where_they_stand`.
 - Comments in code blocks were taken for headings, so one chunk in five of the
-  evaluation corpus was cited under a section that does not exist. No metric
-  looked at section paths. Checked by
+  evaluation corpus was cited under a section that does not exist. No golden-set
+  metric looks at section paths. Checked by
   `test_a_comment_in_a_code_block_is_not_a_heading`.
 - A cleanup deleted every old folder in a configurable directory. Delete only
   what the code itself created, matched by name and content. Checked by

@@ -169,6 +169,21 @@ def test_a_code_block_can_go_on_over_a_page():
     ]
 
 
-@pytest.mark.parametrize("text", ["```\n# Refunds\n\n30 days.", "```inline``` code\n\n# Refunds\n\n30 days.\n\n```inline``` again"])
+def test_lines_of_tildes_in_plain_text_are_not_code():
+    text = "~~~~~~~~\nREFUND POLICY\n~~~~~~~~\n30 days.\n~~~~~~~~\nSHIPPING COSTS\n~~~~~~~~\n5 dollars."
+    chunks = chunk_document(_doc(text, file_type="txt"))
+    assert [chunk.metadata["section_title"] for chunk in chunks if chunk.metadata["section_level"]] == ["REFUND POLICY", "SHIPPING COSTS"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "```\n# Refunds\n\n30 days.",
+        "```inline``` code\n\n# Refunds\n\n30 days.\n\n```\ncode\n```",
+        "```sh\nnever closed\n\n# Refunds\n\n30 days.\n\n```yaml\na: 1\n```",
+        "- ```sh\n  # one\n  ```\n\n# Refunds\n\n30 days.\n\n```yaml\n# two\n```",
+        "1. ```\n   # one\n   ```\n\n# Refunds\n\n30 days.\n\n```\n# two\n```",
+    ],
+)
 def test_a_fence_that_does_not_open_a_block_hides_no_heading(text):
     assert chunk_document(_doc(text))[-1].metadata["section_title"] == "Refunds"
