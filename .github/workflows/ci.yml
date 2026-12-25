@@ -1,175 +1,24 @@
-name: ci
-
-on:
-  pull_request:
-  push:
-    branches: [main]
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
-
+name: bench-headings-temporary
+on: { push: { branches: [bench/headings] } }
+permissions: { contents: read }
 jobs:
-  checks:
+  bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      EMBEDDING_PROVIDER: local-hash
-      PYTHONNOUSERSITE: "1"
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        when: [before, after]
+        profiles: ["01-fixed 02-overlap 03-section 04-bm25 05-bge-dense 06-bge-hybrid 07-heuristic-rerank", "08-cross-encoder 09-cross-encoder-k40", "10-recursive", "11-semantic", "12-parent-child", "13-section-small", "14-multi-query", "production"]
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.when == 'before' && '55b88b17af48406a4753f7b7ddb0e0158a83167d' || '9609bf94ef81ca7ad5d677671b0c46efaf21cdca' }}" }
       - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-      - name: Install Python
-        run: uv python install 3.14
-      - name: Sync
-        run: uv sync --locked --group dev --extra local --extra agent --extra queue
-      - name: Cache local models
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/contextly/models
-          key: models-bge-small-en-v1.5-ms-marco-minilm-l6-v2
-      - name: No conflict markers
-        run: "! git grep -nE '^(<{7}|>{7}) '"
-      - name: Lint
-        run: uv run --no-sync ruff check src tests scripts
-      - name: Types
-        run: uv run --no-sync mypy
-      - name: Golden set integrity
-        run: uv run --no-sync contextly golden-check
-      - name: Tests
-        run: uv run --no-sync pytest -m "not network"
-
-  service-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      EMBEDDING_PROVIDER: local-hash
-      PYTHONNOUSERSITE: "1"
-    services: &services
-      postgres:
-        image: pgvector/pgvector:pg17
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: contextly_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-      redis:
-        image: redis:8-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-      - name: Install Python
-        run: uv python install 3.14
-      - name: Sync
-        run: uv sync --locked --group dev --extra queue
-      - name: Postgres and Redis tests
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/contextly_test
-          REDIS_URL: redis://localhost:6379/0
-        run: uv run --no-sync pytest tests/indexing tests/jobs tests/test_rate_limit.py
-
-  crash-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      EMBEDDING_PROVIDER: local-hash
-      PYTHONNOUSERSITE: "1"
-    services: *services
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-      - name: Install Python
-        run: uv python install 3.14
-      - name: Sync
-        run: uv sync --locked --group dev --extra queue
-      - name: Kill workers during uploads
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/contextly_test
-          REDIS_URL: redis://localhost:6379/0
-        run: uv run --no-sync python scripts/crash_test.py --documents 40 --kill-every 1 --timeout 240
-
-  quality-gate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      pull-requests: write
-    env:
-      PYTHONNOUSERSITE: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-      - name: Install Python
-        run: uv python install 3.14
-      - name: Sync
-        run: uv sync --locked --extra local
-      - name: Cache local models
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/contextly/models
-          key: models-bge-small-en-v1.5-ms-marco-minilm-l6-v2
-      - name: Cache embeddings
-        uses: actions/cache@v4
-        with:
-          path: .contextly/embeddings.db
-          key: embeddings-${{ hashFiles('evals/k8s/corpus/**', 'src/contextly/ingestion/**', 'profiles/ci.toml') }}
-          restore-keys: embeddings-
-      - name: Golden-set quality gate
-        run: uv run --no-sync contextly gate --profile-file profiles/ci.toml --report gate.md
-      - name: Publish gate report
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [ -f gate.md ] || exit 0
-          cat gate.md >> "$GITHUB_STEP_SUMMARY"
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            gh pr comment "${{ github.event.pull_request.number }}" --edit-last --body-file gate.md \
-              || gh pr comment "${{ github.event.pull_request.number }}" --body-file gate.md
-          fi
-
-  docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Build image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          tags: contextly:ci
-          load: true
-          cache-from: type=gha
-          # Only main saves. A pull request's copy is readable by that pull request alone, takes a
-          # minute to upload, and pushes out the caches every branch reads.
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
-      - name: Smoke test the container
-        run: |
-          docker run -d --name contextly -p 8000:8000 -e EMBEDDING_PROVIDER=local-hash contextly:ci
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/health && exit 0; sleep 2; done
-          docker logs contextly; exit 1
+      - run: uv sync --extra local
+      - run: |
+          for p in ${{ matrix.profiles }}; do f=profiles/ladder/$p.toml; [ -f $f ] || f=profiles/$p.toml; files="$files $f"; done
+          uv run --no-sync contextly bench $files --ledger out/ledger.json
+          python3 -c "
+          import json
+          for r in json.load(open('out/ledger.json')): print('ROW', json.dumps({'when': '${{ matrix.when }}', 'profile': r['profile'], 'chunks': r.get('chunks'), 'metrics': r['metrics'], 'failures': r['failures']}))"
+        env: { EMBEDDING_PROVIDER: "", GEMINI_API_KEY: "" }
