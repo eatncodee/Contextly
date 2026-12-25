@@ -333,10 +333,16 @@ class _WorkerQueue(Queue):
 class _IngestWorker(Worker):
     upload_dir: Path
     stopping = False  # on the class, because `run_worker` builds a new worker after an outage
+    forking = False
 
     def request_stop(self, signum: Any, frame: Any) -> None:
         _IngestWorker.stopping = True  # RQ's own flag stays unset when the worker is idle
-        super().request_stop(signum, frame)
+        if not self.forking:
+            super().request_stop(signum, frame)
+
+    def _start_scheduler(self, *args: Any, **kwargs: Any) -> None:
+        with _finish_forking():
+            super()._start_scheduler(*args, **kwargs)
 
     def subscribe(self) -> None:
         """Nobody sends workers commands through Redis, and stopping the listener could take RQ 60 seconds."""
@@ -358,7 +364,8 @@ class _IngestWorker(Worker):
         queue = self.queues[0]
         self.connection.expire(queue.started_job_registry.cleanup_lock_key, CLEANUP_LOCK_SECONDS, lt=True)
         _discard_unreadable(queue, self.upload_dir)
-        super().run_maintenance_tasks()
+        with _finish_forking():  # it starts the scheduler again if that died
+            super().run_maintenance_tasks()
         _reconcile(self, queue, self.upload_dir)
 
     def maintain_heartbeats(self, job: Job, execution: Any) -> None:
@@ -385,6 +392,18 @@ class _IngestWorker(Worker):
             job.meta |= {"error": ("timeout", _retried(job) + 1), "retries": _retried(job)}  # keeps the attempt count
             job.save_meta()
             job.retries_left = 0
+
+
+@contextlib.contextmanager
+def _finish_forking() -> Iterator[None]:
+    """Hold back a stop request, whose exception would make this process lose track of a child it just forked."""
+    _IngestWorker.forking = True
+    try:
+        yield
+    finally:
+        _IngestWorker.forking = False
+    if _IngestWorker.stopping:
+        raise StopRequested
 
 
 def _queue_name(settings: Settings) -> str:
@@ -598,7 +617,8 @@ def run_worker(settings: Settings, burst: bool = False) -> None:
 
 def _stop(signum: Any, frame: Any) -> None:
     _IngestWorker.stopping = True
-    raise StopRequested
+    if not _IngestWorker.forking:
+        raise StopRequested
 
 
 def _stop_scheduler() -> None:

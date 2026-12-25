@@ -787,8 +787,7 @@ def test_a_worker_stops_even_if_its_scheduler_process_misses_the_signal(harness)
 def test_a_stop_before_rq_can_clean_up_leaves_no_process(harness):
     patch = """
     from rq import Worker
-    start = Worker._start_scheduler
-    Worker._start_scheduler = lambda self, *a, **k: (start(self, *a, **k), flag.touch(), time.sleep(60))
+    Worker._install_signal_handlers = lambda self: (flag.touch(), time.sleep(60))  # just after the scheduler has started
     """.replace("\n    ", "\n")
     worker = harness.worker(FAST + patch, burst=False)
     harness.wait_for("flag")
@@ -796,6 +795,23 @@ def test_a_stop_before_rq_can_clean_up_leaves_no_process(harness):
     worker.terminate()
     worker.communicate(timeout=15)
     assert len(family) == 2 and not [pid for pid in family if Path(f"/proc/{pid}").exists()]
+
+
+def test_a_stop_during_the_fork_leaves_no_process(harness):
+    patch = """
+    from multiprocessing.popen_fork import Popen
+    launch = Popen._launch
+    def signalled(self, process):
+        launch(self, process)
+        (flag.parent / "child").write_text(str(self.pid))
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(0.1)
+    Popen._launch = signalled
+    """.replace("\n    ", "\n")
+    worker = harness.worker(FAST + patch, burst=False)
+    worker.communicate(timeout=30)
+    child = (harness.dir / "child").read_text(encoding="utf-8")
+    assert worker.returncode == 0 and not Path(f"/proc/{child}").exists()
 
 
 def test_a_broken_time_does_not_stop_recovery(harness):
