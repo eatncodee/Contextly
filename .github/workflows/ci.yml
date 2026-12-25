@@ -19,28 +19,6 @@ jobs:
     env:
       EMBEDDING_PROVIDER: local-hash
       PYTHONNOUSERSITE: "1"
-    services:
-      postgres:
-        image: pgvector/pgvector:pg17
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: contextly_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: redis:8-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -65,11 +43,66 @@ jobs:
         run: uv run --no-sync contextly golden-check
       - name: Tests
         run: uv run --no-sync pytest -m "not network"
+
+  service-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EMBEDDING_PROVIDER: local-hash
+      PYTHONNOUSERSITE: "1"
+    services: &services
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: contextly_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.14
+      - name: Sync
+        run: uv sync --locked --group dev --extra queue
       - name: Postgres and Redis tests
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/contextly_test
           REDIS_URL: redis://localhost:6379/0
         run: uv run --no-sync pytest tests/indexing tests/jobs tests/test_rate_limit.py
+
+  crash-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EMBEDDING_PROVIDER: local-hash
+      PYTHONNOUSERSITE: "1"
+    services: *services
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Python
+        run: uv python install 3.14
+      - name: Sync
+        run: uv sync --locked --group dev --extra queue
       - name: Kill workers during uploads
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/contextly_test
