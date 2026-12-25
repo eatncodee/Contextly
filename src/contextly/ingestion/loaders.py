@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
-from itertools import groupby
 from pathlib import Path
+from typing import Any
 
 from docx import Document
-from docx.document import Document as DocxDocument
-from docx.table import _Cell
-from docx.text.paragraph import Paragraph
+from docx.oxml.ns import qn
 from pypdf import PdfReader
 
 from contextly.domain import LoadedDocument, Page
 from contextly.text import sha256_text
 
 SUPPORTED = {".pdf", ".docx", ".txt", ".md", ".markdown"}
+
+_DOCX_WRAPPERS = {
+    qn(f"w:{name}")
+    for name in ("sdt", "sdtContent", "ins", "moveTo", "hyperlink", "smartTag", "customXml", "fldSimple")
+}
+# A merged cell is repeated on each row it covers, so that every row makes sense
+# alone. Longer text is not: a small file could otherwise grow without limit.
+MAX_REPEATED_CELL = 200
 
 
 class UnsupportedFileType(ValueError):
@@ -134,26 +140,56 @@ def _pdf_pages(content: bytes) -> list[Page]:
 
 def _docx_text(content: bytes) -> str:
     try:
-        document = Document(io.BytesIO(content))
+        return "\n".join(_docx_lines(Document(io.BytesIO(content)).element.body)).strip()
     except Exception as exc:
         raise UnreadableFile(f"Error processing DOCX: {exc}") from exc
-    return "\n".join(_docx_lines(document)).strip()
 
 
-def _docx_lines(container: DocxDocument | _Cell) -> Iterator[str]:
-    for block in container.iter_inner_content():
-        if isinstance(block, Paragraph):
-            yield block.text
+def _docx_lines(container: Any) -> Iterator[str]:
+    for block in _unwrapped(container):
+        if block.tag == qn("w:p"):
+            yield "".join(run.text for run in _unwrapped(block) if run.tag == qn("w:r"))
+        elif block.tag == qn("w:tbl"):
+            yield from _table_lines(block)
+
+
+def _table_lines(table: Any) -> Iterator[str]:
+    # Not `row.cells` from python-docx: on tall merged cells it takes minutes, and
+    # then raises.
+    above: dict[int, str] = {}
+    for row in _unwrapped(table):
+        if row.tag != qn("w:tr"):
             continue
-        for row in block.rows:
-            # A merged cell is listed once for every column it covers.
-            cells = [cell for _, (cell, *_rest) in groupby(row.cells, key=lambda cell: cell._tc)]
+        cells: list[str] = []
+        merged: dict[int, str] = {}
+        column = row.grid_before
+        for cell in _unwrapped(row):
+            if cell.tag != qn("w:tc"):
+                continue
+            text = " ".join(" ".join(_docx_lines(cell)).split())
+            if cell.vMerge == "continue":
+                text = above.get(column, text)
+            if cell.vMerge is not None:
+                merged[column] = text if len(text) <= MAX_REPEATED_CELL else ""
+            cells.append(text)
+            column += cell.grid_span
+        above = merged
+        if any(cells):
             # The leading bar keeps the chunker from taking a row for a heading.
-            yield f"| {' | '.join(' '.join(' '.join(_docx_lines(cell)).split()) for cell in cells)} |"
+            yield f"| {' | '.join(cells)} |"
+
+
+def _unwrapped(element: Any) -> Iterator[Any]:
+    """Children of a DOCX element, looking inside content controls and accepted changes."""
+    for child in element:
+        if child.tag in _DOCX_WRAPPERS:
+            yield from _unwrapped(child)
+        else:
+            yield child
 
 
 def _txt_text(content: bytes) -> str:
     try:
-        return content.decode("utf-8")
+        return content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise UnreadableFile(f"Error processing text file: {exc}") from exc

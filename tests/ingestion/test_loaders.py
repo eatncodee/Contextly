@@ -1,10 +1,13 @@
 """Loaders return pages. They do not chunk, embed, or write the index."""
 
 import io
+import time
 from pathlib import Path
 
 import pytest
 from docx import Document
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
 
 from contextly.ingestion.loaders import UnsupportedFileType, load_bytes, load_document
 from contextly.ingestion.strategies import SectionAwareChunker
@@ -91,12 +94,76 @@ def test_docx_tables_are_read_where_they_stand():
     ]
 
 
+def _docx(body: str) -> bytes:
+    document = Document()
+    for element in parse_xml(f"<w:body {nsdecls('w')}>{body}</w:body>"):
+        document.element.body.insert(len(document.element.body) - 1, element)
+    content = io.BytesIO()
+    document.save(content)
+    return content.getvalue()
+
+
+def _p(text: str) -> str:
+    return f'<w:p><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>'
+
+
+def _tc(content: str, properties: str = "") -> str:
+    return f"<w:tc><w:tcPr>{properties}</w:tcPr>{content}</w:tc>"
+
+
+START, CONTINUE = '<w:vMerge w:val="restart"/>', "<w:vMerge/>"
+
+
+def test_a_tall_merged_cell_is_read_quickly_and_repeated_on_each_row():
+    rows = "".join(f"<w:tr>{_tc(_p(''), CONTINUE)}{_tc(_p(f'v{n}'))}</w:tr>" for n in range(1500))
+    content = _docx(f"<w:tbl><w:tr>{_tc(_p('North'), START)}{_tc(_p('v'))}</w:tr>{rows}</w:tbl>")
+    started = time.perf_counter()
+    lines = load_bytes("a.docx", content).text.splitlines()
+    assert time.perf_counter() - started < 5  # python-docx needs minutes, then raises RecursionError
+    assert (len(lines), lines[-1]) == (1501, "| North | v1499 |")
+
+
+def test_nested_merged_cells_cannot_multiply_their_text():
+    inner = _p("word " * 20)
+    for _ in range(5):
+        rows = f"<w:tr>{_tc(_p(''), CONTINUE)}</w:tr>" * 20
+        inner = f"<w:tbl><w:tr>{_tc(inner, START)}</w:tr>{rows}</w:tbl>{_p('')}"
+    assert len(load_bytes("a.docx", _docx(inner)).text) < 20_000
+
+
+def test_a_merged_cell_with_nothing_above_it_is_an_ordinary_cell():
+    first_row = f"<w:tbl><w:tr>{_tc(_p('orphan'), CONTINUE)}</w:tr></w:tbl>"
+    wide = '<w:gridSpan w:val="2"/>'
+    misaligned = f"<w:tbl><w:tr>{_tc(_p('w'), wide)}</w:tr><w:tr>{_tc(_p('a'))}{_tc(_p('b'), CONTINUE)}</w:tr></w:tbl>"
+    assert load_bytes("a.docx", _docx(first_row + misaligned)).text == "| orphan |\n| w |\n| a | b |"
+
+
+def test_docx_text_inside_wrappers_is_read_and_deleted_text_is_not():
+    def control(content: str) -> str:
+        return f"<w:sdt><w:sdtPr/><w:sdtContent>{content}</w:sdtContent></w:sdt>"
+
+    run = "<w:r><w:t>{}</w:t></w:r>".format
+    content = _docx(
+        control(_p("paragraph"))
+        + control(f"<w:tbl>{control(f'<w:tr>{control(_tc(_p("cell")))}</w:tr>')}</w:tbl>")
+        + f"<w:p>{run('price ')}<w:del><w:r><w:delText>30</w:delText></w:r></w:del><w:ins>{run('45')}</w:ins>{control(run('!'))}</w:p>"
+    )
+    assert load_bytes("a.docx", content).text == "paragraph\n| cell |\nprice 45!"
+
+
+def test_a_byte_order_mark_is_not_part_of_the_text():
+    assert load_bytes("a.md", b"\xef\xbb\xbf# Refunds").text == "# Refunds"
+
+
 def test_no_table_row_is_taken_for_a_heading():
     document = Document()
     table = document.add_table(rows=4, cols=1)
     values = ["ALL CAPS ROW", "1 Numbered", "# Marked", "TOTAL AMOUNT"]
     for row, value in zip(table.rows, values, strict=True):
         row.cells[0].text = value
+    document.add_paragraph("-----")
+    document.add_heading("NEXT PART")
+    document.add_paragraph("text")
     content = io.BytesIO()
     document.save(content)
     chunks = SectionAwareChunker(800, 0).chunk(load_bytes("t.docx", content.getvalue()))

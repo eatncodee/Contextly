@@ -134,7 +134,10 @@ place, so logged answers stay traceable.
 
 - PDF: one page of text per page, via `pypdf`.
 - DOCX: paragraphs and tables, in document order, as a single page. A table row
-  becomes `| cell | cell |`. Headers, footers, and text boxes are not read.
+  becomes `| cell | cell |`, with a merged cell repeated on each row it covers
+  when it is 200 characters or shorter. Tracked insertions count as text and
+  deletions do not. Headers, footers, footnotes, comments, and text boxes are
+  not read.
 - TXT and Markdown: decode UTF-8. Markdown structure is recovered by the
   chunker, not by the loader.
 
@@ -237,7 +240,7 @@ Chroma metadata values are scalars, plus one list (`section_titles`) so a sectio
 Re-ingest embeds the new chunks first, then swaps them in as one step (see
 "Replacing a source"). A failure at any point leaves the previous version
 searchable, and is listed in `IngestReport.failed` while the rest of the batch
-continues. A file with no text, such as a scanned PDF or a heading alone, is a
+continues. A file whose chunks hold no letter or digit, such as a scanned PDF, is a
 failure too (`no_text` for an upload), so it cannot erase a document. Chunk ids for a
 tenant other than `public` are prefixed with the tenant, so two tenants can
 ingest the same file name without overwriting each other.

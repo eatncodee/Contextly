@@ -1,6 +1,8 @@
 """One job: what it writes, what it skips, and which failures are worth retrying."""
 
+import hashlib
 import io
+import json
 from dataclasses import fields, replace
 from pathlib import Path
 
@@ -11,8 +13,11 @@ from pypdf import PdfWriter
 
 from contextly.app import ProductionRAG
 from contextly.config import Settings
+from contextly.ingestion.loaders import load_bytes
+from contextly.ingestion.pipeline import ingest_file
+from contextly.ingestion.strategies import SectionAwareChunker, build_chunker
 from contextly.jobs.base import ERROR_MESSAGES, IngestJob, JobFailed
-from contextly.jobs.runner import _PERMANENT, INGEST_SETTINGS, fingerprint
+from contextly.jobs.runner import _PERMANENT, INGEST_REVISION, INGEST_SETTINGS, fingerprint
 from contextly.resilience import TransientError
 from contextly.security import Principal
 
@@ -115,6 +120,28 @@ def test_a_damaged_file_fails_for_good_and_keeps_the_old_version(rag, tmp_path, 
     assert failed.value.code == code
 
 
+def test_changing_what_an_upload_stores_needs_a_new_revision():
+    """If the hash changed on purpose, raise INGEST_REVISION and update both here."""
+    document = Document()
+    document.add_paragraph("Prices")
+    document.add_table(rows=1, cols=2).cell(0, 1).text = "45 USD"
+    word = io.BytesIO()
+    document.save(word)
+    samples = {
+        "a.md": b"# Handbook\n\n## Refunds\n\nWithin 30 days.\n\n| Plan | Price |\n\n1.2 Shipping\n\nFive days.\n",
+        "a.txt": b"\xef\xbb\xbfOPENING HOURS\n\n" + b"We open at nine. " * 120,
+        "a.docx": word.getvalue(),
+    }
+    stored = []
+    for name, content in samples.items():
+        for chunker in (SectionAwareChunker(800, 120), build_chunker("recursive", Settings())):
+            for chunk in chunker.chunk(load_bytes(name, content)):
+                facts = {key: value for key, value in chunk.metadata.items() if key != "ingested_at"}
+                stored.append([chunk.id, chunk.text, facts])
+    digest = hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest()[:16]
+    assert (INGEST_REVISION, digest) == (2, "4f46f0e86ceae5af")
+
+
 def _without_text(kind: str) -> bytes:
     content = io.BytesIO()
     if kind == "pdf":
@@ -122,7 +149,9 @@ def _without_text(kind: str) -> bytes:
         writer.add_blank_page(300, 300)
         writer.write(content)
     else:
-        Document().save(content)
+        document = Document()
+        document.add_table(rows=2, cols=2)
+        document.save(content)
     return content.getvalue()
 
 
@@ -130,12 +159,15 @@ def _without_text(kind: str) -> bytes:
     ("name", "content"),
     [
         ("a.md", b""), ("a.txt", b" \n\t\n"), ("a.md", b"# Only a heading\n"),
+        ("a.txt", b"\xef\xbb\xbf"), ("a.txt", "\u200b".encode()), ("a.md", b"---\n"),
         ("a.pdf", _without_text("pdf")), ("a.docx", _without_text("docx")),
     ],
-    ids=["empty", "blank", "heading", "pdf", "docx"],
+    ids=["empty", "blank", "heading", "bom", "zero-width", "rule", "pdf", "docx-empty-table"],
 )
 def test_a_file_without_text_fails_and_does_not_erase_the_document(rag, tmp_path, name, content):
-    rag.run_job(_job(rag, tmp_path, b"# A\n\nfirst", name=name if name.endswith((".md", ".txt")) else "kept.md"))
+    indexed = tmp_path / "indexed.md"
+    indexed.write_bytes(b"# A\n\nfirst")
+    ingest_file(indexed, name, rag.store, rag.embedder, rag.chunker, rag.store.next_version())
     before = _texts(rag)
     with pytest.raises(JobFailed) as failed:
         rag.run_job(_job(rag, tmp_path, content, name=name))

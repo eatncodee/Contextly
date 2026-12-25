@@ -56,8 +56,8 @@ def ingest_file(
     document = load_document(path, source=source)
     loaded = clock()
     chunks = chunker.chunk(document)
-    if not chunks:
-        raise NoText("No text was found in this file.")
+    if not any(char.isalnum() for chunk in chunks for char in chunk.body):
+        raise NoText("No text to index was found in this file.")
     updated = datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     for chunk in chunks:
         _stamp(chunk, tenant, groups, updated)
