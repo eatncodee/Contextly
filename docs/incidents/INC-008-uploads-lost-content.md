@@ -31,14 +31,15 @@ tables.
 ## Guard
 
 `tests/jobs/test_runner.py` uploads eight kinds of file without text over a
-document, and fails when loading or chunking changes without a new
-`INGEST_REVISION`. `tests/ingestion/test_loaders.py` checks table text, its
+document, and fails when what is stored for its sample files changes without a
+new `INGEST_REVISION`. `tests/ingestion/test_loaders.py` checks table text, its
 order, merged cells, and that no row is taken for a heading.
 
 ## Not fixed
 
-A heading with no text under it and no heading below it is still left out of the
-index, also when it carries the information ("1. Refunds take 30 days").
+A heading is left out of the index unless there is text under it or under one of
+its subheadings, also when it carries the information ("1. Refunds take 30
+days").
 
 ## Lessons
 

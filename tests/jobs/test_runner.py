@@ -15,7 +15,7 @@ from contextly.app import ProductionRAG
 from contextly.config import Settings
 from contextly.ingestion.loaders import load_bytes
 from contextly.ingestion.pipeline import ingest_file
-from contextly.ingestion.strategies import SectionAwareChunker, build_chunker
+from contextly.ingestion.strategies import build_chunker, chunker_names
 from contextly.jobs.base import ERROR_MESSAGES, IngestJob, JobFailed
 from contextly.jobs.runner import _PERMANENT, INGEST_REVISION, INGEST_SETTINGS, fingerprint
 from contextly.resilience import TransientError
@@ -124,7 +124,10 @@ def test_changing_what_an_upload_stores_needs_a_new_revision():
     """If the hash changed on purpose, raise INGEST_REVISION and update both here."""
     document = Document()
     document.add_paragraph("Prices")
-    document.add_table(rows=1, cols=2).cell(0, 1).text = "45 USD"
+    table = document.add_table(rows=3, cols=2)
+    table.cell(0, 1).text = "45 USD"
+    table.cell(0, 0).merge(table.cell(1, 0)).text = "Gold plan"
+    table.cell(1, 0).merge(table.cell(2, 0)).add_paragraph("with support " * 12)
     word = io.BytesIO()
     document.save(word)
     samples = {
@@ -134,12 +137,12 @@ def test_changing_what_an_upload_stores_needs_a_new_revision():
     }
     stored = []
     for name, content in samples.items():
-        for chunker in (SectionAwareChunker(800, 120), build_chunker("recursive", Settings())):
-            for chunk in chunker.chunk(load_bytes(name, content)):
+        for chunker in chunker_names():
+            for chunk in build_chunker(chunker, Settings()).chunk(load_bytes(name, content)):
                 facts = {key: value for key, value in chunk.metadata.items() if key != "ingested_at"}
                 stored.append([chunk.id, chunk.text, facts])
     digest = hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest()[:16]
-    assert (INGEST_REVISION, digest) == (2, "4f46f0e86ceae5af")
+    assert (INGEST_REVISION, digest) == (2, "e914aade805e1f97")
 
 
 def _without_text(kind: str) -> bytes:

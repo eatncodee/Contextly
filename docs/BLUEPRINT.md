@@ -136,8 +136,9 @@ place, so logged answers stay traceable.
 - DOCX: paragraphs and tables, in document order, as a single page. A table row
   becomes `| cell | cell |`, with a merged cell repeated on each row it covers
   when it is 200 characters or shorter. Tracked insertions count as text and
-  deletions do not. Headers, footers, footnotes, comments, and text boxes are
-  not read.
+  deletions do not. A table of contents and the prompts of empty form fields
+  are left out. Headers, footers, footnotes, endnotes, comments, text boxes,
+  equations, and ruby text are not read.
 - TXT and Markdown: decode UTF-8. Markdown structure is recovered by the
   chunker, not by the loader.
 

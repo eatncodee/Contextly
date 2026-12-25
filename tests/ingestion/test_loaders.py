@@ -151,6 +151,33 @@ def test_docx_text_inside_wrappers_is_read_and_deleted_text_is_not():
     assert load_bytes("a.docx", content).text == "paragraph\n| cell |\nprice 45!"
 
 
+def test_a_table_of_contents_and_unfilled_form_fields_are_not_text():
+    contents = '<w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj>'
+    content = _docx(
+        f"<w:sdt><w:sdtPr>{contents}</w:sdtPr><w:sdtContent>{_p('1 Refunds 2')}{_p('')}</w:sdtContent></w:sdt>"
+        + f"<w:sdt><w:sdtPr><w:showingPlcHdr/></w:sdtPr><w:sdtContent>{_p('Click here to enter text.')}</w:sdtContent></w:sdt>"
+        + _p("Refunds take 30 days.")
+    )
+    document = load_bytes("a.docx", content)
+    assert document.text == "Refunds take 30 days."
+    assert SectionAwareChunker(800, 0).chunk(document)[0].metadata["section_path"] == "Document"
+
+
+def test_malformed_numbers_in_a_table_do_not_refuse_the_document():
+    rows = "".join(f"<w:tr>{_tc(_p('a'), f'<w:gridSpan {value}/>')}{_tc(_p('b'))}</w:tr>" for value in ('w:val="2.0"', 'w:val=""', ""))
+    late = f'<w:tr><w:trPr><w:gridBefore w:val="x"/></w:trPr>{_tc(_p("c"))}</w:tr>'
+    assert load_bytes("a.docx", _docx(f"<w:tbl>{rows}{late}</w:tbl>")).text == "| a | b |\n" * 3 + "| c |"
+
+
+def test_deep_nesting_does_not_multiply_the_time():
+    inner = _p("word " * 200_000)
+    for _ in range(70):
+        inner = f"<w:tbl><w:tr>{_tc(inner)}</w:tr></w:tbl>"
+    started = time.perf_counter()
+    assert load_bytes("a.docx", _docx(inner)).text.count("word") == 200_000
+    assert time.perf_counter() - started < 2
+
+
 def test_a_byte_order_mark_is_not_part_of_the_text():
     assert load_bytes("a.md", b"\xef\xbb\xbf# Refunds").text == "# Refunds"
 

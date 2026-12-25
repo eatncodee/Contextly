@@ -18,7 +18,7 @@ SUPPORTED = {".pdf", ".docx", ".txt", ".md", ".markdown"}
 
 _DOCX_WRAPPERS = {
     qn(f"w:{name}")
-    for name in ("sdt", "sdtContent", "ins", "moveTo", "hyperlink", "smartTag", "customXml", "fldSimple")
+    for name in ("sdt", "sdtContent", "ins", "moveTo", "hyperlink", "smartTag", "customXml", "fldSimple", "bdo", "dir")
 }
 # A merged cell is repeated on each row it covers, so that every row makes sense
 # alone. Longer text is not: a small file could otherwise grow without limit.
@@ -145,15 +145,15 @@ def _docx_text(content: bytes) -> str:
         raise UnreadableFile(f"Error processing DOCX: {exc}") from exc
 
 
-def _docx_lines(container: Any) -> Iterator[str]:
+def _docx_lines(container: Any, nested: bool = False) -> Iterator[str]:
     for block in _unwrapped(container):
         if block.tag == qn("w:p"):
             yield "".join(run.text for run in _unwrapped(block) if run.tag == qn("w:r"))
         elif block.tag == qn("w:tbl"):
-            yield from _table_lines(block)
+            yield from _table_lines(block, nested)
 
 
-def _table_lines(table: Any) -> Iterator[str]:
+def _table_lines(table: Any, nested: bool) -> Iterator[str]:
     # Not `row.cells` from python-docx: on tall merged cells it takes minutes, and
     # then raises.
     above: dict[int, str] = {}
@@ -162,26 +162,50 @@ def _table_lines(table: Any) -> Iterator[str]:
             continue
         cells: list[str] = []
         merged: dict[int, str] = {}
-        column = row.grid_before
+        column = _number(row, "w:trPr", "w:gridBefore", default=0)
         for cell in _unwrapped(row):
             if cell.tag != qn("w:tc"):
                 continue
-            text = " ".join(" ".join(_docx_lines(cell)).split())
-            if cell.vMerge == "continue":
-                text = above.get(column, text)
-            if cell.vMerge is not None:
+            text = " ".join(_docx_lines(cell, nested=True))
+            if not nested:  # once, not again at every level of nesting
+                text = " ".join(text.split())
+            merge = _property(cell, "w:tcPr", "w:vMerge")
+            if merge is not None:
+                if merge.get(qn("w:val"), "continue") == "continue":
+                    text = above.get(column, text)
                 merged[column] = text if len(text) <= MAX_REPEATED_CELL else ""
             cells.append(text)
-            column += cell.grid_span
+            column += _number(cell, "w:tcPr", "w:gridSpan", default=1)
         above = merged
-        if any(cells):
+        if any(map(str.strip, cells)):
             # The leading bar keeps the chunker from taking a row for a heading.
             yield f"| {' | '.join(cells)} |"
+
+
+def _property(element: Any, group: str, name: str) -> Any:
+    properties = element.find(qn(group))
+    return None if properties is None else properties.find(qn(name))
+
+
+def _number(element: Any, group: str, name: str, default: int) -> int:
+    found = _property(element, group, name)
+    value = "" if found is None else found.get(qn("w:val"), "")
+    return int(value) if value.isdecimal() else default
+
+
+def _is_filler(control: Any) -> bool:
+    """A table of contents, which repeats the headings, or the prompt of an empty form field."""
+    gallery = control.find(f"{qn('w:sdtPr')}/{qn('w:docPartObj')}/{qn('w:docPartGallery')}")
+    if gallery is not None and gallery.get(qn("w:val")) == "Table of Contents":
+        return True
+    return _property(control, "w:sdtPr", "w:showingPlcHdr") is not None
 
 
 def _unwrapped(element: Any) -> Iterator[Any]:
     """Children of a DOCX element, looking inside content controls and accepted changes."""
     for child in element:
+        if child.tag == qn("w:sdt") and _is_filler(child):
+            continue
         if child.tag in _DOCX_WRAPPERS:
             yield from _unwrapped(child)
         else:
