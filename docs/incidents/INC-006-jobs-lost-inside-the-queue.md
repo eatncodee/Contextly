@@ -43,6 +43,27 @@ passed when it killed nothing and when files were left behind.
   real error when the process died in between.
 - Workers reconnect after an outage, and stop when asked during one.
 
+## Third review
+
+A later review of these fixes, before merging, found more of the same kind:
+
+- **Results could still change.** A worker that lost Redis for 75 seconds was
+  taken for dead, and its job ran twice at once. RQ let the later attempt
+  overwrite the earlier one, so an indexed upload could end as `failed`. The
+  first attempt to end now stores the result with one atomic write, and the
+  status is read from there.
+- **One broken entry stopped all recovery**, on every worker, in our check and in
+  RQ's cleanup and scheduler. Such entries are now dropped one by one.
+- **12 of 446 idle stops took 60 seconds**, because of the thread on which RQ
+  listens for remote commands. We never use it, so it no longer starts. After the
+  fix, 120 of 120 idle stops took about a second.
+- **A worker container ignored SIGTERM until it had reached Redis once.** It now
+  installs its own handler first.
+- **The first version of that handler could hang a worker.** RQ asks its scheduler
+  process to stop once and then waits without limit, and a process that has just
+  been forked can miss the signal. The worker now repeats the request.
+- **Eight protections had no test that failed without them.** Each now has one.
+
 ## Guard
 
 `tests/jobs/test_redis_queue.py` puts jobs into each lost state and stops Redis
@@ -53,4 +74,5 @@ on leftover files or too few kills. CI runs both.
 
 A queue library's "at least once" holds only between its own writes. Keep a
 separate record of what was accepted, and compare it with what is queued. A
-fault test must prove that its faults happened.
+fault test must prove that its faults happened. If a job can run twice, decide
+its result in one atomic write, not by checking first and writing later.
