@@ -188,6 +188,69 @@ def test_a_failed_write_is_not_later_taken_for_unchanged(store, monkeypatch):
     assert not unchanged or _texts(store) == {"first"}
 
 
+def test_a_document_larger_than_one_chroma_write_is_stored_whole(store):
+    limit = store.client.get_max_batch_size() if store.settings.vector_store == "chroma" else 5461
+    chunks, embeddings = _chunks("big", count=limit + 1)
+    assert store.replace_source("a.md", "acme", chunks, embeddings, version=store.next_version()) == "indexed"
+    assert {chunk.id for chunk in store.scan()} == {chunk.id for chunk in chunks}
+
+
+def test_no_operation_exceeds_what_chroma_takes_at_once(tmp_path, monkeypatch):
+    """Chroma fails above 5,461 chunks in a write and above 32,766 in a read with metadata."""
+    store = open_store(_settings("chroma", tmp_path, "limits"), HashEmbedder())
+    monkeypatch.setattr(store.client, "get_max_batch_size", lambda: 2)
+    collection = type(store.collection)
+    get, upsert = collection.get, collection.upsert
+
+    def limited_get(self, *args, **options):
+        rows = get(self, *args, **options)
+        assert options["include"] == [] or len(rows["ids"]) <= 2
+        return rows
+
+    def limited_upsert(self, **batch):
+        assert len(batch["ids"]) <= 2
+        upsert(self, **batch)
+
+    monkeypatch.setattr(collection, "get", limited_get)
+    monkeypatch.setattr(collection, "upsert", limited_upsert)
+    chunks, embeddings = _chunks("x", count=5)
+    for _ in range(2):
+        store.replace_source("a.md", "acme", chunks, embeddings, version=store.next_version(), writer_groups=("eng",))
+    assert [(chunk.id, chunk.text) for chunk in store.scan()] == [(chunk.id, chunk.text) for chunk in chunks]
+    assert [(row["source"], row["chunks"]) for row in store.list_sources(tenant="acme")] == [("a.md", 5)]
+    assert store.delete_source("a.md", tenant="acme") == 5
+
+
+def test_a_write_that_fails_part_way_leaves_only_the_old_document(tmp_path, monkeypatch):
+    store = open_store(_settings("chroma", tmp_path, "partial"), HashEmbedder())
+    old, old_embeddings = _chunks("old", count=3)
+    new, new_embeddings = _chunks("new", count=5)
+    shared, shared_embedding = old[0], old_embeddings[0]
+    store.replace_source("a.md", "acme", old, old_embeddings, version=store.next_version(), fingerprint="f1")
+    monkeypatch.setattr(store.client, "get_max_batch_size", lambda: 2)
+    collection = type(store.collection)
+    write, calls, seen = collection.upsert, [], []
+
+    def fail_on_the_third(self, **batch):
+        calls.append(batch["ids"])
+        if len(calls) == 3:
+            seen.append((store.revision(), store.count()))
+            raise OSError("disk full")
+        write(self, **batch)
+
+    monkeypatch.setattr(collection, "upsert", fail_on_the_third)
+    with pytest.raises(OSError, match="disk full"):
+        store.replace_source(
+            "a.md", "acme", [shared, *new], [shared_embedding, *new_embeddings], version=store.next_version(), fingerprint="f2"
+        )
+    assert [len(ids) for ids in calls] == [2, 2, 2]
+    (revision, count), = seen
+    assert count == 6, "the test must fail after part of the new document was written"
+    assert {chunk.id for chunk in store.scan()} == {chunk.id for chunk in old}
+    assert store.revision() > revision, "a search index cached during the write must be rebuilt"
+    assert not store.confirm_source("a.md", "acme", store.next_version(), "f1")
+
+
 def test_a_delete_without_a_name_deletes_nothing(store):
     store.replace_source("a.md", "acme", *_chunks("kept"), version=store.next_version())
     assert store.delete_source("", tenant="acme") == store.delete_source("") == 0

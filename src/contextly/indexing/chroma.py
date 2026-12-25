@@ -143,6 +143,17 @@ class ChromaStore:
     def count(self) -> int:
         return int(self.collection.count())
 
+    def _get(self, where: dict[str, Any] | None, include: list[str]) -> dict[str, list[Any]]:
+        """`collection.get` for any number of chunks. One call fails above 32,766 of them."""
+        rows: dict[str, list[Any]] = {"ids": [], **{name: [] for name in include}}
+        ids = self.collection.get(where=where, include=[])["ids"]
+        size = self.client.get_max_batch_size()
+        for start in range(0, len(ids), size):
+            found = self.collection.get(ids=ids[start : start + size], include=include)
+            for name, values in rows.items():
+                values.extend(found[name] or [])
+        return rows
+
     def list_sources(
         self, tenant: str | None = None, groups: tuple[str, ...] | None = None
     ) -> list[dict[str, str | int]]:
@@ -150,9 +161,9 @@ class ChromaStore:
         if self.count() == 0:
             return []
         where = MetadataFilter(tenant=tenant, groups=groups).to_where()
-        result = self.collection.get(where=where, include=["metadatas"])
+        result = self._get(where, ["metadatas"])
         grouped: dict[str, dict[str, str | int]] = {}
-        for meta in result.get("metadatas") or []:
+        for meta in result["metadatas"]:
             if not meta:
                 continue
             source = str(meta.get("source") or "unknown")
@@ -177,12 +188,16 @@ class ChromaStore:
             raise ValueError("chunks and embeddings must be the same length")
         if not chunks:
             return
-        self.collection.upsert(
-            ids=[chunk.id for chunk in chunks],
-            documents=[chunk.text for chunk in chunks],
-            metadatas=[chunk.metadata for chunk in chunks],
-            embeddings=embeddings,
-        )
+        # Chroma refuses a larger write. SQLite's build decides the size.
+        size = self.client.get_max_batch_size()
+        for start in range(0, len(chunks), size):
+            batch = chunks[start : start + size]
+            self.collection.upsert(
+                ids=[chunk.id for chunk in batch],
+                documents=[chunk.text for chunk in batch],
+                metadatas=[chunk.metadata for chunk in batch],
+                embeddings=embeddings[start : start + size],
+            )
         self._bump()
 
     def delete_source(
@@ -194,9 +209,9 @@ class ChromaStore:
         version = self.next_version()
         where = MetadataFilter(source=source, tenant=tenant, groups=groups).to_where()
         with _WRITES:
-            existing = self.collection.get(where=where, include=["metadatas"])
+            existing = self._get(where, ["metadatas"])
             doomed: dict[str, str] = {}
-            for chunk_id, meta in zip(existing.get("ids") or [], existing.get("metadatas") or [], strict=True):
+            for chunk_id, meta in zip(existing["ids"], existing["metadatas"], strict=True):
                 owner = str((meta or {}).get("tenant_id") or "")
                 current = self._ledger.sources.get((owner, source))
                 if current is None or current.version <= version:
@@ -258,8 +273,16 @@ class ChromaStore:
                 # If a step below fails, the index matches neither fingerprint.
                 self._ledger.sources[(tenant, source)] = SourceState(current.version, "")
             # New chunks first: a crash in between leaves the document searchable.
-            self.upsert(chunks, embeddings)
-            stale = existing - {chunk.id for chunk in chunks}
+            written = {chunk.id for chunk in chunks}
+            try:
+                self.upsert(chunks, embeddings)
+            except BaseException:
+                added = sorted(written - existing)
+                if added:
+                    self.collection.delete(ids=added)
+                    self._bump()
+                raise
+            stale = existing - written
             if stale:
                 self.collection.delete(ids=sorted(stale))
                 self._bump()
@@ -319,10 +342,8 @@ class ChromaStore:
 
     def scan(self, filters: MetadataFilter | None = None) -> list[RetrievedChunk]:
         where = filters.to_where() if filters else None
-        result = self.collection.get(where=where, include=["documents", "metadatas"])
-        ids = result.get("ids") or []
-        documents = result.get("documents") or []
-        metadatas = result.get("metadatas") or []
+        result = self._get(where, ["documents", "metadatas"])
+        documents, metadatas = result["documents"], result["metadatas"]
         return [
             RetrievedChunk(
                 id=chunk_id,
@@ -330,7 +351,7 @@ class ChromaStore:
                 metadata=dict(metadatas[index] or {}),
                 score=0.0,
             )
-            for index, chunk_id in enumerate(ids)
+            for index, chunk_id in enumerate(result["ids"])
         ]
 
 

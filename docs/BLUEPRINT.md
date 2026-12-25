@@ -300,7 +300,10 @@ version. Writes use their own connection, so waiting for that lock does not
 hold up searches. Chroma has no transactions and supports one writing process.
 It adds the new chunks before removing the old ones, so a crash in between
 leaves both versions searchable, the old one under its old ACL, until the
-source is ingested again.
+source is ingested again. It also limits the size of one write (5,461 chunks
+with the usual SQLite), so a larger document goes in as several. Searches can
+see part of it meanwhile. If a write fails, the chunks it added are removed; a
+chunk that both versions share keeps its text but may have the new ACL.
 
 `next_version()` orders writes by when they were accepted, not by when they
 finish. The store remembers the version and content fingerprint of each source

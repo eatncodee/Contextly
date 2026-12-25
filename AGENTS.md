@@ -139,3 +139,7 @@ is present.
   `scripts/crash_test.py`.
 - A script committed a merge with conflict markers in it. Checked by the "No
   conflict markers" step in CI.
+- Uploads over 5,461 chunks failed on Chroma, and an index over 32,766 chunks
+  could not be listed (INC-007). Small fixtures hid both. Read rows through
+  `_get` and write through `upsert` in `chroma.py`, which work in batches.
+  Checked by `test_no_operation_exceeds_what_chroma_takes_at_once`.
