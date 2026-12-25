@@ -60,6 +60,13 @@ def test_a_limit_of_zero_refuses_everyone_without_redis():
     assert not _shared(0, "none", "redis://127.0.0.1:1/0").allow("k")
 
 
+def test_a_malformed_redis_address_does_not_print_its_password():
+    pytest.importorskip("redis")
+    with pytest.raises(ValueError) as refused:
+        _shared(5, "x", "redis://:S3cr/et@host:6379/0")
+    assert "S3cr" not in str(refused.value)
+
+
 @pytest.mark.parametrize("hangs", [False, True])
 def test_when_redis_is_down_or_hangs_the_limit_holds_and_one_request_finds_out(hangs):
     pytest.importorskip("redis")

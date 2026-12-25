@@ -41,7 +41,11 @@ Dependencies point downward. Do not import a layer from a layer below it.
 - `generation/` covers query rewrite, rerank, grounded generation, and the query pipeline.
 - `evaluation/` has the evaluators.
 - `resilience.py` (retry, breaker, budget, rate limit), `sandbox.py` (TTL environments), and `security.py` (principals, tenant scoping) are cross-cutting helpers.
+<<<<<<< HEAD
 - `rate_limit.py` shares request limits between API processes through Redis.
+=======
+- `redis_client.py` opens every Redis connection.
+>>>>>>> feature/ingest-benchmark
 - `logs.py` holds structured logging. It imports nothing from the project, so any layer may use it.
 - `compare.py` is the legacy chunker harness; `bench.py` and `gate.py` run the golden-set benchmark and the CI gate.
 - `agent/` is the LangGraph research agent. It sits above `app.py` and calls `ProductionRAG` only.
@@ -123,6 +127,9 @@ is present.
   (INC-006). `_reconcile` in `jobs/redis_queue.py` finds such jobs, so keep
   every accepted job in its open-jobs set. Checked by
   `test_a_job_that_rq_no_longer_holds_is_restarted`.
+- Recovery ran a job twice when several workers looked at once, and one-worker
+  tests could not show it. Test anything that every worker does with several at
+  the same time. Checked by `test_several_workers_restart_a_lost_job_once`.
 - The crash test passed with no kills and with leaked files. A test that causes
   faults must fail when too few happened. Checked by `--min-kills` in
   `scripts/crash_test.py`.

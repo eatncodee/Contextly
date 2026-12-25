@@ -116,13 +116,14 @@ def build_limiters(
     if not settings.redis_url or min(per_minute.values()) <= 0:  # a limit of 0 refuses everyone and shares nothing
         return {name: TokenBucket(limit / 60, limit, clock) for name, limit in per_minute.items()}
     try:
-        from redis import Redis
         from redis.backoff import NoBackoff
         from redis.exceptions import ConnectionError as RedisConnectionError
         from redis.retry import Retry
+
+        from contextly.redis_client import connect
     except ImportError as exc:
         raise ImportError("REDIS_URL needs `uv sync --extra queue`") from exc
-    connection = Redis.from_url(
+    connection = connect(
         settings.redis_url,
         socket_connect_timeout=REDIS_TIMEOUT_SECONDS,
         socket_timeout=REDIS_TIMEOUT_SECONDS,
