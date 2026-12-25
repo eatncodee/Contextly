@@ -22,7 +22,7 @@ from contextly.indexing.base import open_store
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
 from contextly.ingestion.loaders import document_id
-from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path, source_lock
+from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path
 from contextly.ingestion.strategies import build_chunker
 from contextly.logs import get_logger
 from contextly.observability import QueryObserver
@@ -103,8 +103,7 @@ class ProductionRAG:
         """Delete a source's chunks the principal can read. `None` deletes across every tenant."""
         tenant = principal.tenant if principal else None
         groups = principal.groups if principal else None
-        with source_lock(tenant or DEFAULT_TENANT, source):
-            deleted = self.store.delete_source(source, tenant=tenant, groups=groups)
+        deleted = self.store.delete_source(source, tenant=tenant, groups=groups)
         self.retriever.invalidate()
         logger.info("source.deleted", doc_id=document_id(source), tenant=tenant or "all", chunks=deleted)
         return deleted

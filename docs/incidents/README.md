@@ -10,6 +10,7 @@ it from coming back.
 | [INC-002](./INC-002-reset-null-store.md) | 2026-11-27 | `reset()` left a live store pointing at `None` | Regression assertion in `tests/app/test_service.py` |
 | [INC-003](./INC-003-fabricated-citations.md) | 2026-11-27 | Uncited model sentences received a citation they did not earn | Citation guard with retry and extractive fallback; `citation_support` tracked |
 | [INC-004](./INC-004-lost-benchmark-run.md) | 2026-11-28 | A 66-minute benchmark run left no results | Per-profile ledger checkpoints, `bench --resume`, content-addressed embedding cache |
+| [INC-005](./INC-005-non-atomic-replace.md) | 2026-12-25 | A crash while re-ingesting a document could delete it | Store contract and `SIGKILL` tests in `tests/indexing/test_source_versions.py` |
 
 ## Template
 

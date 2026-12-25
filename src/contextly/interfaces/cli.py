@@ -265,6 +265,7 @@ def main(argv: list[str] | None = None) -> None:
                     "chunker": report.chunker,
                     "tenant": report.tenant,
                     "failed": report.failed,
+                    "superseded": report.superseded,
                 },
                 indent=2,
             )

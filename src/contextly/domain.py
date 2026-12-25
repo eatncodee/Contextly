@@ -109,6 +109,7 @@ class IngestReport:
     chunker: str = "section"
     tenant: str = "public"
     failed: list[dict[str, str]] = field(default_factory=list)
+    superseded: list[str] = field(default_factory=list)  # a later upload or delete won
 
 
 @dataclass
