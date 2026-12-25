@@ -24,12 +24,13 @@ tests used a handful of chunks, so they never came near either limit.
 ## Fix
 
 - Writes go in batches of the size that Chroma reports.
-- Reads over that size fetch the ids first, which has no such limit, and then
-  the rows in batches, holding the write lock. Smaller reads stay one call.
+- Reads over 32,766 chunks fetch the ids first, which has no such limit, and
+  then the rows in batches, holding the write lock. Smaller reads stay one call.
 - Several batches can fail half way. The rows that the write is about to change
   are saved first and put back, and the chunks it added are removed. On a full
-  disk Chroma cannot delete either: the old text stays, with part of the new
-  document beside it, until the source is uploaded again.
+  disk Chroma cannot undo either: part of the new document stays beside the old
+  one, and chunks that both share may get the new ACL, until the source is
+  uploaded again.
 
 ## Guard
 

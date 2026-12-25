@@ -148,10 +148,11 @@ class ChromaStore:
 
     def _get(self, where: dict[str, Any] | None, include: list[str]) -> dict[str, list[Any]]:
         """`collection.get` for any number of chunks. One call fails above 32,766 of them."""
-        size = self.client.get_max_batch_size()
-        if len(self.collection.get(where=where, include=[])["ids"]) <= size:
-            rows = self.collection.get(where=where, include=include, limit=size + 1)
-            if len(rows["ids"]) <= size:
+        # SQLite limits the values in one statement. Chroma writes six for a row and reads one.
+        most = self.client.get_max_batch_size() * 6
+        if len(self.collection.get(where=where, include=[])["ids"]) < most:
+            rows = self.collection.get(where=where, include=include, limit=most)
+            if len(rows["ids"]) < most:
                 return {name: rows[name] for name in ("ids", *include)}
         # Several calls: a document replaced between two of them would be missing.
         with _WRITES:
@@ -219,14 +220,15 @@ class ChromaStore:
     def _undo(self, chunks: list[Chunk], before: dict[str, list[Any]]) -> None:
         """Put back what a failed write changed. `before` holds the rows that had the same ids.
 
-        Best effort: a full disk can stop this too. The old document is then
-        still there, with part of the new one beside it.
+        Best effort: a full disk can stop this too. The old text is then still
+        there, but with part of the new document beside it, and rows that both
+        have may show the new ACL, even if only after a later write.
         """
         kept = set(before["ids"])
         added = [chunk.id for chunk in chunks if chunk.id not in kept]
         new_keys = {chunk.id: dict.fromkeys(chunk.metadata) for chunk in chunks}
         # Chroma merges metadata into a row it has, and removes a key set to None.
-        metadatas = [new_keys[key] | meta for key, meta in zip(before["ids"], before["metadatas"], strict=True)]
+        metadatas = [new_keys[key] | (meta or {}) for key, meta in zip(before["ids"], before["metadatas"], strict=True)]
         steps: tuple[Callable[[], object], ...] = (
             lambda: self.collection.delete(ids=added) if added else None,
             lambda: self._write({**before, "metadatas": metadatas}),

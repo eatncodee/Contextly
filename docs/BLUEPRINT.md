@@ -303,10 +303,12 @@ leaves both versions searchable, the old one under its old ACL, until the
 source is ingested again. It also limits the size of one write (5,461 chunks
 with the usual SQLite), so a larger document goes in as several. Searches can
 see part of it meanwhile. If a write fails, the old document is put back as it
-was. A full disk can stop that too: the old text then stays searchable, with
-part of the new document beside it, until the source is uploaded again. Reading
-more chunks than one write holds, as keyword search does, waits for a running
-write.
+was. If only removing the old chunks fails, both versions stay. A full disk can
+stop the undo too. Part of the new document then stays beside the old one, and
+chunks that both share may get the new ACL, sometimes only after a later write,
+so some readers can lose them. Somebody who can read both versions has to upload
+the document again. Listing documents or keyword search over more than 32,766
+chunks waits for a running write.
 
 `next_version()` orders writes by when they were accepted, not by when they
 finish. The store remembers the version and content fingerprint of each source

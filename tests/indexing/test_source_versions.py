@@ -17,6 +17,7 @@ import pytest
 from contextly.config import Settings
 from contextly.domain import Chunk
 from contextly.indexing.base import SourceForbidden, open_store
+from contextly.indexing.chroma import _WRITES
 from contextly.indexing.embeddings import HashEmbedder
 
 needs_postgres = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="DATABASE_URL is not set")
@@ -198,7 +199,7 @@ def test_a_document_larger_than_one_chroma_write_is_stored_whole(store):
 
 
 def test_no_operation_exceeds_what_chroma_takes_at_once(tmp_path, monkeypatch):
-    """Chroma fails above 5,461 chunks in a write and above 32,766 in a read with metadata."""
+    """Chroma fails above 5,461 chunks in a write, and above six times that in a read with metadata."""
     store = open_store(_settings("chroma", tmp_path, "limits"), HashEmbedder())
     monkeypatch.setattr(store.client, "get_max_batch_size", lambda: 2)
     collection = type(store.collection)
@@ -206,7 +207,7 @@ def test_no_operation_exceeds_what_chroma_takes_at_once(tmp_path, monkeypatch):
 
     def limited_get(self, *args, **options):
         rows = get(self, *args, **options)
-        assert options["include"] == [] or len(rows["ids"]) <= 2
+        assert options["include"] == [] or len(rows["ids"]) <= 12
         return rows
 
     def limited_upsert(self, **batch):
@@ -215,12 +216,12 @@ def test_no_operation_exceeds_what_chroma_takes_at_once(tmp_path, monkeypatch):
 
     monkeypatch.setattr(collection, "get", limited_get)
     monkeypatch.setattr(collection, "upsert", limited_upsert)
-    chunks, embeddings = _chunks("x", count=5)
+    chunks, embeddings = _chunks("x", count=15)
     for _ in range(2):
         store.replace_source("a.md", "acme", chunks, embeddings, version=store.next_version(), writer_groups=("eng",))
     assert [(chunk.id, chunk.text) for chunk in store.scan()] == [(chunk.id, chunk.text) for chunk in chunks]
-    assert [(row["source"], row["chunks"]) for row in store.list_sources(tenant="acme")] == [("a.md", 5)]
-    assert store.delete_source("a.md", tenant="acme") == 5
+    assert [(row["source"], row["chunks"]) for row in store.list_sources(tenant="acme")] == [("a.md", 15)]
+    assert store.delete_source("a.md", tenant="acme") == 15
 
 
 def _everything(store) -> dict[str, tuple]:
@@ -280,16 +281,34 @@ def test_a_failed_write_that_cannot_be_undone_keeps_the_old_text_and_the_first_e
     assert {key: after[key] for key in before} == before
 
 
+def test_a_document_can_be_listed_while_another_is_written(tmp_path):
+    store = open_store(_settings("chroma", tmp_path, "waits"), HashEmbedder())
+    store.replace_source("a.md", "acme", *_chunks("old", count=6000), version=store.next_version())
+    with ThreadPoolExecutor() as pool, _WRITES:  # another upload holds the lock
+        assert pool.submit(store.list_sources, "acme").result(timeout=30)[0]["chunks"] == 6000
+
+
+def test_undoing_a_write_copes_with_a_row_that_has_no_metadata(tmp_path, monkeypatch):
+    store = open_store(_settings("chroma", tmp_path, "bare"), HashEmbedder())
+    chunks, embeddings = _chunks("x", count=1)
+    store.collection.upsert(ids=[chunks[0].id], documents=["bare"], embeddings=embeddings)
+    before = _everything(store)
+    monkeypatch.setattr(store, "upsert", lambda *_: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        store.replace_source("a.md", "acme", chunks, embeddings, version=store.next_version())
+    assert _everything(store) == before
+
+
 @pytest.mark.parametrize("limit", [2, 5461])
 @pytest.mark.parametrize("after_read", [1, 2, 3])
 def test_a_read_during_a_replace_never_misses_the_document(tmp_path, monkeypatch, limit, after_read):
     store = open_store(_settings("chroma", tmp_path, "reads"), HashEmbedder())
-    store.replace_source("a.md", "acme", *_chunks("old", count=5), version=store.next_version())
+    store.replace_source("a.md", "acme", *_chunks("old", count=15), version=store.next_version())
     monkeypatch.setattr(store.client, "get_max_batch_size", lambda: limit)
     collection, reader, reads = type(store.collection), threading.get_ident(), []
     get = collection.get
     replacing = threading.Thread(
-        target=lambda: store.replace_source("a.md", "acme", *_chunks("new", count=5), version=store.next_version())
+        target=lambda: store.replace_source("a.md", "acme", *_chunks("new", count=15), version=store.next_version())
     )
 
     def get_then_replace(self, *args, **options):
@@ -303,7 +322,7 @@ def test_a_read_during_a_replace_never_misses_the_document(tmp_path, monkeypatch
 
     monkeypatch.setattr(collection, "get", get_then_replace)
     found = store.scan()
-    assert len(found) == 5
+    assert len(found) == 15
     assert len({chunk.text.split()[0] for chunk in found}) == 1
     if replacing.ident:
         replacing.join(timeout=30)
