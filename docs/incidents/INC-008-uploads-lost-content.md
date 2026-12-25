@@ -30,9 +30,9 @@ tables.
 
 ## Guard
 
-`tests/jobs/test_runner.py` uploads eight kinds of file without text over a
-document, and fails when loading or chunking changes without a new
-`INGEST_REVISION`. `tests/ingestion/test_loaders.py` checks table text, its
+`tests/jobs/test_runner.py` uploads seven kinds of file without text over a
+document, and fails when what is stored for its sample files changes without a
+new `INGEST_REVISION`. `tests/ingestion/test_loaders.py` checks table text, its
 order, merged cells, and that no row is taken for a heading.
 
 A heading with nothing under it was dropped in the same way ("1. Refunds take
