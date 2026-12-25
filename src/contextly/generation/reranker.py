@@ -149,7 +149,8 @@ class CrossEncoderReranker:
     def rerank(self, query: str, hits: list[RetrievedChunk], top_k: int) -> list[RetrievedChunk]:
         if not hits or top_k <= 0:
             return []
-        logits = list(self._model.rerank(query, [hit.text for hit in hits], batch_size=32))
+        # A batch is padded to its longest passage. On the CPUs we measured, padding costs more than batching saves.
+        logits = list(self._model.rerank(query, [hit.text for hit in hits], batch_size=1))
         scored = [
             replace(hit, rerank_score=_sigmoid(logit), signals={**hit.signals, "cross_encoder": float(logit)})
             for hit, logit in zip(hits, logits, strict=True)
