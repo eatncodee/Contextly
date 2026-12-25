@@ -41,6 +41,7 @@ Dependencies point downward. Do not import a layer from a layer below it.
 - `generation/` covers query rewrite, rerank, grounded generation, and the query pipeline.
 - `evaluation/` has the evaluators.
 - `resilience.py` (retry, breaker, budget, rate limit), `sandbox.py` (TTL environments), and `security.py` (principals, tenant scoping) are cross-cutting helpers.
+- `rate_limit.py` shares request limits between API processes through Redis.
 - `redis_client.py` opens every Redis connection.
 - `logs.py` holds structured logging. It imports nothing from the project, so any layer may use it.
 - `compare.py` is the legacy chunker harness; `bench.py` and `gate.py` run the golden-set benchmark and the CI gate.
@@ -136,3 +137,5 @@ is present.
 - The crash test passed with no kills and with leaked files. A test that causes
   faults must fail when too few happened. Checked by `--min-kills` in
   `scripts/crash_test.py`.
+- A script committed a merge with conflict markers in it. Checked by the "No
+  conflict markers" step in CI.

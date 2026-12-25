@@ -23,6 +23,7 @@ from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
 from contextly.ingestion.loaders import InvalidFilename, UnsupportedFileType
 from contextly.jobs.base import ERROR_MESSAGES, QueueFull, QueueUnavailable
 from contextly.logs import bind, get_logger, log_context
+from contextly.rate_limit import Limiter, build_limiters
 from contextly.resilience import TokenBucket, TransientError
 from contextly.security import KeyRing, Principal
 
@@ -67,13 +68,16 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
     keys = KeyRing.from_file(rag.settings.api_keys_file) if rag.settings.api_keys_file else None
     if keys is None:
         logger.warning("auth.disabled", reason="api_keys_file_unset", tenant=Principal().tenant)
-    limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 60, capacity=rag.settings.rate_limit_per_minute)
+    limit = rag.settings.rate_limit_per_minute
     # Following a job takes many cheap reads, which should not use up the caller's request limit.
-    poll_limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 6, capacity=rag.settings.rate_limit_per_minute * 10)
+    limiters = build_limiters(rag.settings, requests=limit, polls=limit * 10)
+    limiter, poll_limiter = limiters["requests"], limiters["polls"]
     # Bodies are parsed before the per-key limit runs, so requests that will
     # fail auth get a cheap per-IP bucket here first. Valid keys skip it; their
     # per-key bucket in `principal` still applies after auth.
-    pre_limiter = TokenBucket(rate=rag.settings.rate_limit_per_minute / 60, capacity=rag.settings.rate_limit_per_minute)
+    # Always in memory: it runs on the event loop, and must stay cheap when the
+    # server is overloaded. The shared limit still applies after it.
+    pre_limiter = TokenBucket(limit / 60, limit)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -85,7 +89,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
         resolved = keys.resolve(request.headers.get("x-api-key")) if keys is not None else None
         request.state.key_principal = resolved
         carries_body = request.method in {"POST", "PUT", "PATCH"}
-        if carries_body and (keys is None or resolved is None) and not pre_limiter.allow(address):
+        if carries_body and resolved is None and not pre_limiter.allow(address):
             bind(reason="rate_limit_before_auth")
             return JSONResponse({"detail": "rate limit exceeded"}, status_code=429)
         return await call_next(request)
@@ -96,7 +100,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
     def poller(request: Request) -> Principal:
         return authenticate(request, poll_limiter)
 
-    def authenticate(request: Request, allowance: TokenBucket) -> Principal:
+    def authenticate(request: Request, allowance: Limiter) -> Principal:
         """Authenticate, then rate-limit: per key after auth, per client IP before it.
 
         Limiting on the raw header let a caller rotate keys to dodge the limit
