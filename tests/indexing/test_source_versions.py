@@ -229,7 +229,7 @@ def test_a_reset_killed_half_way_leaves_a_working_collection(tmp_path):
 
 
 def _python(code: str, *args: str) -> subprocess.Popen:
-    return subprocess.Popen([sys.executable, "-c", textwrap.dedent(code), *args], stderr=subprocess.PIPE, text=True)
+    return subprocess.Popen([sys.executable, "-c", textwrap.dedent(code), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
 _OPEN = f"""
@@ -283,18 +283,21 @@ def test_processes_writing_one_source_leave_only_the_highest_version(tmp_path):
     for turn in range(15):
         version = store.next_version()
         store.replace_source("a.md", "acme", *_chunks(f"v{version}", count=3), version=version)
+    print(version)
     """,
                 collection,
             )
             for _ in range(4)
         ]
+        highest = 0
         for worker in workers:
-            _, err = worker.communicate(timeout=60)
+            out, err = worker.communicate(timeout=60)
             assert worker.returncode == 0, err
+            highest = max(highest, int(out))  # each worker's last version is its highest
         state = store.source_state("a.md", "acme")
         assert state is not None
         assert _texts(store) == {f"v{state.version}"} and store.count() == 3
-        assert state.version == store.next_version() - 1
+        assert state.version == highest
     finally:
         store.reset()
 

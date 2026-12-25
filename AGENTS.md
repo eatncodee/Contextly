@@ -139,3 +139,7 @@ is present.
   `scripts/crash_test.py`.
 - A script committed a merge with conflict markers in it. Checked by the "No
   conflict markers" step in CI.
+- Two Postgres tests shared a collection name or assumed that nothing else takes
+  versions, so they failed when tests ran in parallel. A test names its own
+  collection, queue, and folder, and compares only with values it took itself.
+  Checked by `-n 8` in CI's "Postgres and Redis tests" step.
