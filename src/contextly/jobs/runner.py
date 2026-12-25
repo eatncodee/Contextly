@@ -16,7 +16,7 @@ from contextly.config import Settings
 from contextly.indexing.base import IndexMismatch, SourceForbidden, VectorIndex
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.ingestion.loaders import UnreadableFile, UnsupportedFileType, file_type_for
+from contextly.ingestion.loaders import NoText, UnreadableFile, UnsupportedFileType, file_type_for
 from contextly.ingestion.pipeline import ingest_file
 from contextly.ingestion.strategies import ChunkingStrategy
 from contextly.jobs.base import IngestJob, JobFailed, JobResult
@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 
 # Raise this when loading, chunking, or metadata changes in code, so that
 # uploading an unchanged file indexes it again.
-INGEST_REVISION = 1
+INGEST_REVISION = 2
 
 # Settings that change what an upload stores. `tests/jobs` fails when a new
 # setting is in neither this list nor its list of unrelated ones.
@@ -51,6 +51,7 @@ INGEST_SETTINGS = (
 _PERMANENT: tuple[tuple[type[Exception], str], ...] = (
     (UnsupportedFileType, "unsupported_file_type"),
     (UnreadableFile, "unreadable_file"),
+    (NoText, "no_text"),
     (SourceForbidden, "forbidden"),
     (IndexMismatch, "index_mismatch"),
 )

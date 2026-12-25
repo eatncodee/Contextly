@@ -12,6 +12,7 @@ it from coming back.
 | [INC-004](./INC-004-lost-benchmark-run.md) | 2026-11-28 | A 66-minute benchmark run left no results | Per-profile ledger checkpoints, `bench --resume`, content-addressed embedding cache |
 | [INC-005](./INC-005-non-atomic-replace.md) | 2026-12-25 | A crash while re-ingesting a document could delete it | Store contract and `SIGKILL` tests in `tests/indexing/test_source_versions.py` |
 | [INC-006](./INC-006-jobs-lost-inside-the-queue.md) | 2026-12-25 | The queue library could lose an accepted upload | Lost-state and outage tests in `tests/jobs/test_redis_queue.py`; `scripts/crash_test.py` fails on too few kills |
+| [INC-008](./INC-008-uploads-lost-content.md) | 2026-12-26 | Uploads lost content and reported success | Files without text in `tests/jobs/test_runner.py`; DOCX tables in `tests/ingestion/test_loaders.py` |
 
 ## Template
 

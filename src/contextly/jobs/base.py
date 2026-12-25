@@ -20,6 +20,7 @@ RETRY_DELAYS = (10, 30, 60)
 ERROR_MESSAGES = {
     "unsupported_file_type": "This file type is not supported.",
     "unreadable_file": "The file is damaged or is not a valid file of its type.",
+    "no_text": "No text to index was found in this file. A scanned document needs text recognition (OCR) first.",
     "forbidden": "A document with this name exists and you cannot replace it.",
     "index_mismatch": "The index was built with different embedding settings.",
     "dependency_unavailable": "A service needed for ingestion stayed unavailable.",
