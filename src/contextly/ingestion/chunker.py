@@ -103,10 +103,15 @@ def _sections(document: LoadedDocument) -> list[_Section]:
     page_start = page
     page_end = page
 
-    def flush() -> None:
-        nonlocal buffer, section_start, page_start, page_end
+    def flush(next_level: int = 0) -> None:
+        nonlocal buffer, section_start, page_start, page_end, char_cursor
         body = "\n".join(buffer).strip()
         buffer = []
+        if not body and stack and next_level <= current_level and any(map(str.isalnum, current_title)):
+            # No section below carries this heading in its path, so its text would be lost.
+            body = current_title
+            char_cursor += len(body) + 1
+            page_end = page_start
         if not body:
             section_start = char_cursor
             page_start = page
@@ -141,7 +146,7 @@ def _sections(document: LoadedDocument) -> list[_Section]:
         if heading is not None and (buffer or stack or heading.level > 0):
             # A heading ends the previous body. Underline headings consume
             # the next line as well.
-            flush()
+            flush(heading.level)
             while stack and stack[-1].level >= heading.level:
                 stack.pop()
             stack.append(heading)

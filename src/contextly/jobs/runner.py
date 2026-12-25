@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 
 # Raise this when loading, chunking, or metadata changes in code, so that
 # uploading an unchanged file indexes it again.
-INGEST_REVISION = 2
+INGEST_REVISION = 3
 
 # Settings that change what an upload stores. `tests/jobs` fails when a new
 # setting is in neither this list nor its list of unrelated ones.

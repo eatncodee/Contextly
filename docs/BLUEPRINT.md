@@ -157,7 +157,9 @@ A heading stack builds a path like `Handbook > Refund Policy > Timeline`.
 Chunk windows never cross a section boundary. A section shorter than the
 target size becomes one chunk. Longer sections split on a paragraph or
 sentence boundary, then overlap by a fixed number of characters inside that
-same section. Empty sections are dropped.
+same section. A heading with no text under it and no heading below it becomes a
+chunk of its own, because it may carry the information ("Closed on Sundays").
+A heading that only introduces others is in their section paths instead.
 
 Each stored chunk is prefixed with `[section path]` so the embedding and the
 reader both see where the passage sits. Structured fields are still stored

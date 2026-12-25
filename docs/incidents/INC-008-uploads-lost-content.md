@@ -24,7 +24,7 @@ tables.
   document already indexed stays.
 - Tables are read where they stand in the document, one line per row. Text in
   content controls and tracked insertions is read too.
-- `INGEST_REVISION` is 2, so uploading the same file again indexes it instead
+- `INGEST_REVISION` went up, so uploading the same file again indexes it instead
   of answering `unchanged`. Documents indexed before this keep missing their
   tables until they are uploaded again.
 
@@ -35,10 +35,9 @@ document, and fails when loading or chunking changes without a new
 `INGEST_REVISION`. `tests/ingestion/test_loaders.py` checks table text, its
 order, merged cells, and that no row is taken for a heading.
 
-## Not fixed
-
-A heading with no text under it and no heading below it is still left out of the
-index, also when it carries the information ("1. Refunds take 30 days").
+A heading with nothing under it was dropped in the same way ("1. Refunds take
+30 days"). It is now indexed, checked by
+`test_a_heading_with_nothing_under_it_is_indexed`. The evaluation corpus had 47.
 
 ## Lessons
 

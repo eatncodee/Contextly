@@ -1,7 +1,12 @@
 """The section chunker does not let one heading's text into another chunk."""
 
+import pytest
+
+from contextly.config import Settings
 from contextly.domain import LoadedDocument, Page
 from contextly.ingestion.chunker import chunk_document
+from contextly.ingestion.loaders import load_bytes
+from contextly.ingestion.strategies import SectionAwareChunker, build_chunker, chunker_names
 
 HANDBOOK = """# Company Handbook
 
@@ -88,3 +93,24 @@ def test_numbered_steps_stay_in_the_body():
     assert len(chunks) == 1
     assert "Open the settings panel" in chunks[0].body
     assert chunks[0].metadata["section_title"] == "Document"
+
+
+@pytest.mark.parametrize("chunker", chunker_names())
+@pytest.mark.parametrize(
+    ("text", "facts"),
+    [
+        ("1. Refunds take 30 days\n\n2. Shipping costs 5 dollars\n\nThanks.", ["Refunds take 30 days", "Shipping costs 5 dollars", "Thanks"]),
+        ("# Parts\n\n## Valve 7 is obsolete\n\n## Valve 8\n\nUse it.\n\n# Open on Mondays", ["Valve 7 is obsolete", "Use it", "Open on Mondays"]),
+        ("CLOSED ON SUNDAYS", ["CLOSED ON SUNDAYS"]),
+        ("Refunds take 30 days\n===\n\nMore\n===\n\ntext", ["Refunds take 30 days", "text"]),
+    ],
+)
+def test_a_heading_with_nothing_under_it_is_indexed(chunker, text, facts):
+    chunks = build_chunker(chunker, Settings()).chunk(load_bytes("a.md", text.encode()))
+    stored = " ".join(chunk.text for chunk in chunks)
+    assert [fact for fact in facts if fact not in stored] == []
+
+
+def test_a_heading_that_only_introduces_others_is_not_a_chunk():
+    chunks = SectionAwareChunker(800, 0).chunk(load_bytes("a.md", b"# Handbook\n\n## Refunds\n\nWithin 30 days."))
+    assert [(chunk.metadata["section_path"], chunk.body) for chunk in chunks] == [("Handbook > Refunds", "Within 30 days.")]
