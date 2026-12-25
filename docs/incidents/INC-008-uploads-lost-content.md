@@ -37,7 +37,7 @@ order, merged cells, and that no row is taken for a heading.
 
 A heading with nothing under it was dropped in the same way ("1. Refunds take
 30 days"). It is now indexed, checked by
-`test_a_heading_with_nothing_under_it_is_indexed`. The evaluation corpus had 47.
+`test_a_heading_with_nothing_under_it_is_indexed`. The evaluation corpus had 45.
 
 ## Lessons
 

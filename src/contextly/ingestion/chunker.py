@@ -13,6 +13,7 @@ _MARKDOWN = re.compile(r"^(#{1,6})\s+(\S.*)$")
 _NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)(?:[.)])?\s+(\S.{0,120})$")
 _ALL_CAPS = re.compile(r"^[A-Z][A-Z0-9][A-Z0-9 \-:&/]{2,70}$")
 _PAGE = re.compile(r"^@@PAGE:(\d+)@@$")
+MAX_HEADING = 200
 
 
 @dataclass
@@ -93,6 +94,7 @@ def _sections(document: LoadedDocument) -> list[_Section]:
     lines = marked.splitlines()
     stack: list[_Heading] = []
     sections: list[_Section] = []
+    paths: set[str] = set()
     current_title = "Document"
     current_level = 0
     current_path = "Document"
@@ -107,16 +109,19 @@ def _sections(document: LoadedDocument) -> list[_Section]:
         nonlocal buffer, section_start, page_start, page_end, char_cursor
         body = "\n".join(buffer).strip()
         buffer = []
-        if not body and stack and next_level <= current_level and any(map(str.isalnum, current_title)):
+        if not _has_words(body) and stack and next_level <= current_level and current_path not in paths:
             # No section below carries this heading in its path, so its text would be lost.
-            body = current_title
-            char_cursor += len(body) + 1
-            page_end = page_start
+            # Once per path, because a page header can repeat on every page.
+            if not body:
+                page_end = page_start
+            body = f"{current_title}\n{body}".strip()
+            char_cursor += len(current_title) + 1
         if not body:
             section_start = char_cursor
             page_start = page
             page_end = page
             return
+        paths.add(current_path)
         sections.append(
             _Section(
                 title=current_title,
@@ -185,7 +190,10 @@ def _marked_text(document: LoadedDocument) -> str:
 
 def _heading_at(lines: list[str], index: int) -> _Heading | None:
     line = lines[index].strip()
-    if not line or line.startswith("|") or _PAGE.match(line):
+    if not _has_words(line) or line.startswith("|") or _PAGE.match(line):
+        return None
+    # Every chunk of a section repeats its heading.
+    if len(line) > MAX_HEADING:
         return None
     markdown = _MARKDOWN.match(line)
     if markdown:
@@ -219,6 +227,10 @@ def _section_keys(path: str) -> list[str]:
         if title and title not in keys:
             keys.append(title)
     return keys
+
+
+def _has_words(text: str) -> bool:
+    return any(map(str.isalnum, text))
 
 
 def _followed_by_blank(lines: list[str], index: int) -> bool:
