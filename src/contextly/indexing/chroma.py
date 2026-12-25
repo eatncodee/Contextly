@@ -8,7 +8,7 @@ import os
 import shutil
 import threading
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -227,7 +227,6 @@ class ChromaStore:
         kept = set(before["ids"])
         added = [chunk.id for chunk in chunks if chunk.id not in kept]
         new_keys = {chunk.id: dict.fromkeys(chunk.metadata) for chunk in chunks}
-        # Chroma merges metadata into a row it has, and removes a key set to None.
         metadatas = [new_keys[key] | (meta or {}) for key, meta in zip(before["ids"], before["metadatas"], strict=True)]
         steps: tuple[Callable[[], object], ...] = (
             lambda: self.collection.delete(ids=added) if added else None,
@@ -314,9 +313,14 @@ class ChromaStore:
                 self._ledger.sources[(tenant, source)] = SourceState(current.version, "")
             written = [chunk.id for chunk in chunks]
             before = self._get_ids(written, ["documents", "metadatas", "embeddings"])
+            # Chroma merges metadata into a row it has, and removes a key set to None.
+            old_keys: dict[str, dict[str, Any]] = {
+                key: dict.fromkeys(meta or {}) for key, meta in zip(before["ids"], before["metadatas"], strict=True)
+            }
+            cleared = [replace(chunk, metadata=old_keys.get(chunk.id, {}) | chunk.metadata) for chunk in chunks]
             # New chunks first: a crash in between leaves the document searchable.
             try:
-                self.upsert(chunks, embeddings)
+                self.upsert(cleared, embeddings)
             except BaseException:
                 self._undo(chunks, before)
                 raise

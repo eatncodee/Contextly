@@ -329,6 +329,15 @@ def test_a_read_during_a_replace_never_misses_the_document(tmp_path, monkeypatch
         assert not replacing.is_alive()
 
 
+def test_replacing_a_document_keeps_no_metadata_from_the_old_one(store):
+    old, embeddings = _chunks("same", count=1)
+    old[0].metadata["parent_text"] = "text that the new version removed"
+    store.replace_source("a.md", "acme", old, embeddings, version=store.next_version())
+    new, _ = _chunks("same", count=1)
+    store.replace_source("a.md", "acme", new, embeddings, version=store.next_version())
+    assert [chunk.metadata for chunk in store.scan()] == [new[0].metadata]
+
+
 def test_a_delete_without_a_name_deletes_nothing(store):
     store.replace_source("a.md", "acme", *_chunks("kept"), version=store.next_version())
     assert store.delete_source("", tenant="acme") == store.delete_source("") == 0
