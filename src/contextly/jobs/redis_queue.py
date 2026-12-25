@@ -9,16 +9,23 @@ A worker forks a child per job, so a crash or a stuck parser ends that child
 only. RQ alone can lose a job when a process or Redis stops at the wrong
 moment, so every worker also runs `_reconcile`, which restarts any unfinished
 job that RQ no longer holds and deletes uploads whose job is over.
+
+RQ can also run a job twice at once, because a worker cut off from Redis is
+taken for dead, and it lets the later attempt overwrite the earlier one's
+status. So a job's result is what `_record` stored first, not what RQ says.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import os
 import re
 import shutil
+import signal
 import time
+from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -26,14 +33,13 @@ from typing import Any
 from redis import Redis
 from redis.backoff import NoBackoff
 from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, ResponseError
 from redis.retry import Retry as RedisRetry
 from rq import Queue, Retry, Worker, get_current_job
-from rq.exceptions import NoSuchJobError, StopRequested
+from rq.exceptions import NoSuchJobError, StopRequested, TimeoutFormatError
 from rq.intermediate_queue import IntermediateQueue
 from rq.job import Job
 from rq.timeouts import BaseTimeoutException
-from rq.utils import as_text
 from rq.utils import now as rq_now
 from rq.worker import WorkerStatus
 
@@ -72,11 +78,11 @@ CLEANUP_LOCK_SECONDS = 30
 ORPHANED_SECONDS = 24 * 3600
 RECONNECT_SECONDS = 2
 
-_STATES: dict[str, JobState] = {"started": "running", "scheduled": "retrying", "failed": "failed", "stopped": "failed", "canceled": "failed"}
-
-
+_STATES: dict[str, JobState] = {"started": "running", "scheduled": "retrying"}
 _ENDED = frozenset({"finished", "failed", "stopped", "canceled"})
 _WAITING = frozenset({"created", "queued", "deferred", "scheduled", "rate_limited", "ready_to_enqueue"})
+# An entry in one of RQ's lists. Its registry of started jobs adds the execution's id.
+_ENTRY = re.compile(rb"([0-9a-f]{32})(:[\w-]+)?")
 
 
 def _retried(job: Job) -> int:
@@ -130,27 +136,21 @@ class RedisJobQueue:
 
     def status(self, job_id: str) -> JobStatus | None:
         try:
-            job = Job.fetch(job_id, connection=self._connection, serializer="json")
-            state = str(job.get_status(refresh=False).value)
-            result = job.return_value() if state == "finished" else None
-        except (NoSuchJobError, ValueError):
+            job = _load(self._connection, job_id)
+            if job is None:
+                return None
+            common: dict[str, Any] = {"job_id": job_id, "owner": job.meta["owner"], "source": job.meta["source"]}
+            result = _result(job)
+        except _Unreadable:
             return None
         except RedisError as exc:
             raise QueueUnavailable("Redis is not reachable") from exc
-        meta = job.meta
-        retried = _retried(job)
-        attempts = retried if state in _WAITING else retried + 1
-        common: dict[str, Any] = {"job_id": job_id, "owner": meta["owner"], "source": meta["source"], "attempts": attempts}
-        if state == "finished" and result is not None:
-            if result["error_code"]:
-                return JobStatus(**common, status="failed", error_code=result["error_code"])
-            return JobStatus(**common, status="succeeded", outcome=result["outcome"], chunks_written=result["chunks_written"])
+        if result is not None:
+            return JobStatus(**common, **result)
+        state = str(job.get_status(refresh=False).value)
+        attempts = _retried(job) + (state not in _WAITING)
         waiting: JobState = "retrying" if attempts else "queued"
-        status = _STATES.get(state, waiting)
-        # A killed process records nothing, so no error noted by the last attempt means it was lost.
-        noted, during = meta.get("error") or ("", 0)
-        error = noted if during == attempts else "worker_lost"
-        return JobStatus(**common, status=status, error_code=error if status == "failed" else None)
+        return JobStatus(**common, attempts=attempts, status=_STATES.get(state, waiting))
 
     def close(self) -> None:
         self._connection.close()
@@ -159,10 +159,10 @@ class RedisJobQueue:
 _worker_settings: Settings | None = None
 
 
-def execute(payload: dict[str, Any]) -> dict[str, Any]:
+def execute(payload: dict[str, Any]) -> None:
     """Run one attempt inside a worker's child process.
 
-    A final failure is returned, not raised, because raising is how RQ is told
+    A final failure is recorded, not raised, because raising is how RQ is told
     to retry.
     """
     settings = _worker_settings
@@ -181,16 +181,17 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
         attempt = _retried(current) + 1
         logger.info("job.started", attempt=attempt)
         try:
-            result = run_job(job, settings, lambda: _open_index(settings))
+            done = run_job(job, settings, lambda: _open_index(settings))
+            result = {"status": "succeeded", "outcome": done.outcome, "chunks_written": done.chunks_written}
         except JobFailed as exc:
-            return {"error_code": "timeout" if _timed_out(exc) else exc.code}
+            result = {"status": "failed", "error_code": "timeout" if _timed_out(exc) else exc.code}
         except Exception as exc:
             current.meta["error"] = ("dependency_unavailable", attempt)
             current.save_meta()
             if not current.retries_left:
                 logger.exception("job.failed", reason="dependency_unavailable")
             raise RetryLater(type(exc).__name__) from None
-        return {"error_code": None, "outcome": result.outcome, "chunks_written": result.chunks_written}
+        _record(current.connection, current.id, result | {"attempts": attempt})
 
 
 def _open_index(settings: Settings) -> IndexParts:
@@ -232,6 +233,72 @@ class _IngestOnlyJob(Job):
         return None
 
 
+class _Unreadable(ValueError):
+    """An entry in Redis that is not one of our jobs."""
+
+
+@contextlib.contextmanager
+def _untrusted() -> Iterator[None]:
+    """Tells a broken entry, which will never work, from Redis being unavailable."""
+    try:
+        yield
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError, TimeoutFormatError) as exc:
+        raise _Unreadable(type(exc).__name__) from None
+    except ResponseError as exc:
+        if not _is_wrong_type(exc):
+            raise
+        raise _Unreadable("wrong type") from None
+
+
+def _is_wrong_type(exc: ResponseError) -> bool:
+    return str(exc).startswith("WRONGTYPE")
+
+
+@_untrusted()
+def _load(connection: Redis, job_id: str) -> Job | None:
+    try:
+        job = _IngestOnlyJob.fetch(job_id, connection=connection, serializer="json")
+    except NoSuchJobError:
+        return None
+    if not {"owner", "source"} <= job.meta.keys():
+        raise _Unreadable("no owner")
+    _retried(job)
+    return job
+
+
+def _result_key(job_id: str) -> str:
+    return f"contextly:job-result:{job_id}"
+
+
+def _record(connection: Redis, job_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Store how a job ended, unless an earlier attempt already did. Returns the result that counts."""
+    key = _result_key(job_id)
+    # Outlives RQ's record, so that no job is ever seen as ended without a result.
+    if connection.set(key, json.dumps(result), nx=True, ex=KEEP_SECONDS + 3600):
+        return result
+    return json.loads(connection.get(key) or json.dumps(result))
+
+
+@_untrusted()
+def _result(job: Job) -> dict[str, Any] | None:
+    """How the job ended, or None while it has not. If RQ gave up on it, this records that."""
+    stored = job.connection.get(_result_key(job.id))
+    if stored:
+        return json.loads(stored)
+    if job.get_status(refresh=False) not in _ENDED:
+        return None
+    attempts = _retried(job) + 1
+    # A killed process records nothing, so no error noted by the last attempt means it was lost.
+    noted, during = job.meta.get("error") or ("", 0)
+    error = noted if during == attempts else "worker_lost"
+    return _record(job.connection, job.id, {"status": "failed", "error_code": error, "attempts": attempts})
+
+
+def _ended(connection: Redis, job_id: str) -> bool:
+    job = _load(connection, job_id)
+    return job is not None and _result(job) is not None
+
+
 class _NoCleanup(IntermediateQueue):
     def cleanup(self, *args: Any) -> None:
         """Left to `_reconcile`: RQ's version can restart or fail a job that already finished."""
@@ -254,6 +321,9 @@ class _IngestWorker(Worker):
         _IngestWorker.stopping = True  # RQ's own flag stays unset when the worker is idle
         super().request_stop(signum, frame)
 
+    def subscribe(self) -> None:
+        """Nobody sends workers commands through Redis, and stopping the listener could take RQ 60 seconds."""
+
     def heartbeat(self, *args: Any, **kwargs: Any) -> None:
         # The signal arrives as an exception, which redis-py swallows if it is handling a lost connection.
         if self.stopping and self.get_state() != WorkerStatus.BUSY:
@@ -267,6 +337,7 @@ class _IngestWorker(Worker):
     def run_maintenance_tasks(self) -> None:
         queue = self.queues[0]
         self.connection.expire(queue.started_job_registry.cleanup_lock_key, CLEANUP_LOCK_SECONDS, lt=True)
+        _discard_unreadable(queue, self.upload_dir)
         super().run_maintenance_tasks()
         _reconcile(self, queue, self.upload_dir)
 
@@ -279,16 +350,14 @@ class _IngestWorker(Worker):
 
     def execute_job(self, job: Job, queue: Queue) -> None:
         # Redis can deliver a job twice: to a worker that was frozen while waiting, or after a lost confirmation.
-        if _statuses(self.connection, [job.id])[job.id] not in _ENDED:
-            super().execute_job(job, queue)
-            if _statuses(self.connection, [job.id])[job.id] not in _ENDED:
-                return
+        try:
+            if not _ended(self.connection, job.id):
+                super().execute_job(job, queue)
+                if not _ended(self.connection, job.id):
+                    return
+        except _Unreadable:
+            logger.warning("job.unreadable", job_id=job.id)
         _forget(queue, job.id, self.upload_dir)
-
-    def handle_job_success(self, job: Job, queue: Queue, *args: Any, **kwargs: Any) -> None:
-        super().handle_job_success(job, queue, *args, **kwargs)
-        # Another worker schedules a retry if it took this one for dead.
-        queue.connection.zrem(queue.scheduled_job_registry.key, job.id)
 
     def handle_work_horse_killed(self, job: Job, *args: Any) -> None:
         if job.started_at and (rq_now() - job.started_at).total_seconds() > float(job.timeout or JOB_TIMEOUT_SECONDS):
@@ -313,20 +382,64 @@ def _stranded_key(queue: Queue) -> str:
     return f"contextly:stranded-jobs:{queue.name}"
 
 
+def _discard(queue: Queue, entry: str | bytes) -> None:
+    """Take an entry out of every list, ours and RQ's."""
+    pipeline = queue.connection.pipeline()
+    pipeline.srem(_open_key(queue), entry)
+    pipeline.lrem(queue.key, 0, entry)  # type: ignore[arg-type]
+    pipeline.lrem(queue.intermediate_queue_key, 0, entry)  # type: ignore[arg-type]
+    pipeline.zrem(queue.scheduled_job_registry.key, entry)
+    pipeline.zrem(queue.started_job_registry.key, entry)
+    pipeline.execute()
+
+
 def _forget(queue: Queue, job_id: str, upload_dir: Path) -> None:
-    """Clean up after a job that ended. RQ keeps its record, so its status can still be read."""
-    queue.connection.srem(_open_key(queue), job_id)
+    """Clean up after a job that is over. Its status can still be read until RQ's record expires."""
+    _discard(queue, job_id)
     queue.connection.hdel(_stranded_key(queue), job_id)
-    queue.connection.lrem(queue.intermediate_queue_key, 0, job_id)
-    if re.fullmatch(r"[0-9a-f]{32}", job_id):
+    queue.connection.expire(Job.key_for(job_id), KEEP_SECONDS, nx=True)  # RQ sets this only on jobs it ended itself
+    if _ENTRY.fullmatch(job_id.encode()):
         shutil.rmtree(upload_dir / job_id, ignore_errors=True)
 
 
-def _statuses(connection: Redis, job_ids: list[str]) -> dict[str, str | None]:
+def _discard_unreadable(queue: Queue, upload_dir: Path) -> None:
+    """RQ's cleanup and its scheduler stop at the first job they cannot read, and leave all others waiting."""
+    connection: Any = queue.connection
+    started = connection.zrange(queue.started_job_registry.key, 0, -1)
+    due = connection.zrangebyscore(queue.scheduled_job_registry.key, "-inf", time.time())
+    for entry, has_execution in [*((entry, True) for entry in started), *((entry, False) for entry in due)]:
+        found = _ENTRY.fullmatch(entry)
+        if found is None or bool(found[2]) != has_execution:
+            _discard(queue, entry)
+            continue
+        try:
+            _load(connection, found[1].decode())
+        except _Unreadable:
+            logger.warning("job.unreadable", job_id=found[1].decode())
+            _discard(queue, entry)
+            _forget(queue, found[1].decode(), upload_dir)
+
+
+def _phases(connection: Redis, job_ids: list[str]) -> dict[str, str | None]:
+    """`open`, `ended`, `unreadable`, or None for a job that Redis does not know."""
     pipeline = connection.pipeline(transaction=False)
     for job_id in job_ids:
         pipeline.hget(Job.key_for(job_id), "status")
-    return {job_id: value.decode() if value else None for job_id, value in zip(job_ids, pipeline.execute(), strict=True)}
+        pipeline.exists(_result_key(job_id))
+    replies = pipeline.execute(raise_on_error=False)
+    return {job_id: _phase(*replies[2 * i : 2 * i + 2]) for i, job_id in enumerate(job_ids)}
+
+
+def _phase(status: Any, has_result: Any) -> str | None:
+    for reply in (status, has_result):
+        if isinstance(reply, ResponseError) and not _is_wrong_type(reply):
+            raise reply
+    if status is None:
+        return None
+    known = status.decode(errors="replace") if isinstance(status, bytes) else ""
+    if known in _ENDED or (has_result and known):
+        return "ended"
+    return "open" if known == "started" or known in _WAITING else "unreadable"
 
 
 # Only the worker whose reading is still current gets the job.
@@ -339,33 +452,55 @@ def _reconcile(worker: Worker, queue: Queue, upload_dir: Path) -> None:
     Several workers may do this at once, so one must claim a job before it
     restarts it. Two restarts would use up two of the job's attempts.
     """
-    connection, open_key = queue.connection, _open_key(queue)
+    connection: Any = queue.connection
     stranded_key = _stranded_key(queue)
     folders = {path.name: path for path in upload_dir.glob("*") if re.fullmatch(r"[0-9a-f]{32}", path.name)}
-    listed = [*connection.smembers(open_key), *connection.lrange(queue.intermediate_queue_key, 0, -1)]
-    job_ids = sorted({as_text(job_id) for job_id in listed} | folders.keys())
+    job_ids = set(folders)
+    for entry in [*connection.smembers(_open_key(queue)), *connection.lrange(queue.intermediate_queue_key, 0, -1)]:
+        if re.fullmatch(rb"[0-9a-f]{32}", entry):
+            job_ids.add(entry.decode())
+        else:
+            _discard(queue, entry)
     if not job_ids:
         return
-    # Status, lists, status: a job unfinished both times and in no list between was not just moving on.
-    before = _statuses(connection, job_ids)
+    ordered = sorted(job_ids)
+    # Phase, lists, phase: a job unfinished both times and in no list between was not just moving on.
+    before = _phases(connection, ordered)
     snapshot = connection.pipeline(transaction=True)
     snapshot.lrange(queue.key, 0, -1)
     snapshot.zrange(queue.started_job_registry.key, 0, -1)
     snapshot.zrange(queue.scheduled_job_registry.key, 0, -1)
-    held = {entry.decode().split(":")[0] for entries in snapshot.execute() for entry in entries}
-    after = _statuses(connection, job_ids)
-    for job_id in job_ids:
-        status, folder = after[job_id], folders.get(job_id)
-        if status is None or status in _ENDED:
-            if status is not None or folder is None or _age(folder) > ORPHANED_SECONDS:
+    held = {entry.split(b":")[0].decode(errors="replace") for entries in snapshot.execute() for entry in entries}
+    after = _phases(connection, ordered)
+    accounted_for = []
+    for job_id in ordered:
+        phase, folder = after[job_id], folders.get(job_id)
+        try:
+            if phase is None:
+                if folder is None or _age(folder) > ORPHANED_SECONDS:
+                    _forget(queue, job_id, upload_dir)
+            elif phase == "ended":
+                _ended(connection, job_id)  # records the result of a job that RQ gave up on
                 _forget(queue, job_id, upload_dir)
-        elif before[job_id] is None or job_id in held:
-            connection.hdel(stranded_key, job_id)
-        else:
-            connection.hsetnx(stranded_key, job_id, time.time())
-            since = connection.hget(stranded_key, job_id)
-            if since and time.time() - float(since) >= STRANDED_SECONDS and connection.eval(_CLAIM, 1, stranded_key, job_id, since):
+            elif phase == "unreadable":
+                raise _Unreadable
+            elif before[job_id] is None or job_id in held:
+                accounted_for.append(job_id)
+            elif _claim_stranded(connection, stranded_key, job_id):
                 _restart(worker, queue, job_id)
+        except _Unreadable:
+            logger.warning("job.unreadable", job_id=job_id)
+            _forget(queue, job_id, upload_dir)
+    if accounted_for:
+        connection.hdel(stranded_key, *accounted_for)
+
+
+def _claim_stranded(connection: Redis, stranded_key: str, job_id: str) -> bool:
+    connection.hsetnx(stranded_key, job_id, time.time())
+    since = connection.hget(stranded_key, job_id)
+    if not since or time.time() - float(since) < STRANDED_SECONDS:
+        return False
+    return bool(connection.eval(_CLAIM, 1, stranded_key, job_id, since))
 
 
 def _age(path: Path) -> float:
@@ -376,9 +511,9 @@ def _age(path: Path) -> float:
 
 
 def _restart(worker: Worker, queue: Queue, job_id: str) -> None:
-    job = queue.fetch_job(job_id)
+    job = _load(queue.connection, job_id)
     if job is None:
-        return
+        raise _Unreadable
     logger.warning("job.recovered", job_id=job_id)
     if job.retries_left:
         job.retries_left -= 1
@@ -415,24 +550,28 @@ def run_worker(settings: Settings, burst: bool = False) -> None:
         raise ValueError("`contextly worker` needs JOB_QUEUE=redis")
     _require_shared_store(settings)
     os.nice(10)  # someone is waiting for a query, nobody for an upload
-    logger.info("worker.started", store="pgvector", chunker=settings.chunker, embedder=settings.resolved_embedding_provider())
-    # RQ's loop also returns when it loses Redis, and only a signal should end this process.
-    while True:
-        try:
-            _build_worker(settings).work(burst=burst, with_scheduler=True, logging_level="WARNING")
-        except RedisError as exc:
-            if burst:
-                raise
-            logger.warning("worker.redis_unavailable", error_type=type(exc).__name__)
-        except StopRequested:
-            break
-        if burst or _IngestWorker.stopping:
-            break
-        try:
+    with contextlib.suppress(StopRequested):
+        # RQ installs its handlers only once it has reached Redis, and a container's first process ignores SIGTERM until then.
+        for wanted in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(wanted, _stop)
+        logger.info("worker.started", store="pgvector", chunker=settings.chunker, embedder=settings.resolved_embedding_provider())
+        # RQ's loop also returns when it loses Redis, and only a signal should end this process.
+        while not _IngestWorker.stopping:
+            try:
+                _build_worker(settings).work(burst=burst, with_scheduler=True, logging_level="WARNING")
+            except RedisError as exc:
+                if burst:
+                    raise
+                logger.warning("worker.redis_unavailable", error_type=type(exc).__name__)
+            if burst or _IngestWorker.stopping:
+                break
             time.sleep(RECONNECT_SECONDS)
-        except StopRequested:  # raised by the handler RQ installed
-            break
     logger.info("worker.stopped")
+
+
+def _stop(signum: Any, frame: Any) -> None:
+    _IngestWorker.stopping = True
+    raise StopRequested
 
 
 def _require_shared_store(settings: Settings) -> None:

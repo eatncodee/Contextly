@@ -113,6 +113,13 @@ class Harness:
         queue.delete(delete_jobs=True)
         self.rag.store.reset()
 
+    def wait_for(self, name: str) -> None:
+        """Until a worker's patch has created this file in `TEST_DIR`."""
+        deadline = time.monotonic() + 30
+        while not (self.dir / name).exists():
+            assert time.monotonic() < deadline, f"no {name}"
+            time.sleep(0.05)
+
 
 @pytest.fixture
 def harness(tmp_path, monkeypatch):
@@ -441,7 +448,8 @@ def test_a_worker_runs_no_other_function_named_in_redis(harness, tmp_path, name)
 
     marker = tmp_path / "ran"
     queue = Queue(harness.name, connection=harness.rag.jobs._queue.connection, serializer="json")
-    job = queue.enqueue(name, f"touch {marker}")
+    # Looks like one of our jobs in every other way, so that only the function name can give it away.
+    job = queue.enqueue(name, f"touch {marker}", job_id=uuid.uuid4().hex, meta={"owner": "x", "source": "a.md", "retries": 0})
     queue.connection.hset(job.key, "success_callback_name", "os.abort")
     harness.run()
     assert not marker.exists() and job.get_status() == "failed"
@@ -459,7 +467,7 @@ def test_a_job_cannot_point_a_worker_at_another_file(harness, tmp_path):
         "version": 99, "owner": "x", "request_id": "r",
     }
     for job_id in (uuid.uuid4().hex, "victim"):
-        queue.enqueue(harness.module.execute, kwargs={"payload": payload}, job_id=job_id, meta={"retries": 0})
+        queue.enqueue(harness.module.execute, kwargs={"payload": payload}, job_id=job_id, meta={"owner": "x", "source": "secret.md", "retries": 0})
     harness.run()
     assert victim.exists() and CANARY not in harness.texts()
 
@@ -516,3 +524,231 @@ def test_a_malformed_redis_address_does_not_print_its_password(harness):
     with pytest.raises(ValueError) as refused:
         harness.module._connect(replace(harness.settings, redis_url="redis://:S3cr/et@host:6379/0"))
     assert "S3cr" not in str(refused.value) and refused.value.__cause__ is None
+
+
+SECOND_ATTEMPT = """
+from contextly.indexing.embeddings import HashEmbedder
+from contextly.ingestion.loaders import UnreadableFile
+embed, here = HashEmbedder.embed_documents, Path(os.environ["TEST_DIR"])
+def wait(name):
+    while not (here / name).exists():
+        time.sleep(0.02)
+def attempt(self, texts):
+    if once():
+        wait("end-first")
+        {first}
+    else:
+        (here / "second").touch()
+        wait("end-second")
+        {second}
+    return embed(self, texts)
+HashEmbedder.embed_documents = attempt
+"""
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "retries_left", "expected"),
+    [
+        ("pass", "raise ConnectionError", 1, ("succeeded", None)),
+        ("pass", "raise ConnectionError", 3, ("succeeded", None)),
+        ("pass", "os.kill(os.getpid(), signal.SIGKILL)", 1, ("succeeded", None)),
+        ("raise UnreadableFile('x')", "pass", 3, ("failed", "unreadable_file")),
+    ],
+)
+def test_the_first_attempt_to_end_decides_the_result(harness, first, second, retries_left, expected):
+    """A worker that lost Redis for a minute is taken for dead, and its job runs twice at the same time."""
+    accepted = harness.upload()
+    queue, job_id = harness.rag.jobs._queue, accepted.json()["job_id"]
+    queue.connection.hset(f"rq:job:{job_id}", "retries_left", retries_left)
+    patch = FAST + SECOND_ATTEMPT.format(first=first, second=second)
+    harness.worker(patch, burst=False)
+    harness.wait_for("flag")
+    queue.started_job_registry.cleanup(timestamp=time.time() + 200)  # gives up on the first attempt
+    harness.worker(patch, burst=False)
+    harness.wait_for("second")
+    (harness.dir / "end-first").touch()
+    job = harness.wait(accepted, "succeeded", "failed")
+    assert (job["status"], (job["error"] or {}).get("code")) == expected
+    (harness.dir / "end-second").touch()
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        assert harness.job(accepted) == job
+        time.sleep(0.02)
+    assert list(harness.settings.upload_dir.iterdir()) == []
+
+
+def test_a_job_given_up_on_stays_failed_if_its_last_attempt_wakes_up(harness):
+    accepted = harness.upload()
+    queue = harness.rag.jobs._queue
+    queue.connection.hset(f"rq:job:{accepted.json()['job_id']}", "retries_left", 0)
+    worker = harness.worker(FAST + SECOND_ATTEMPT.format(first="pass", second="pass"), burst=False)
+    harness.wait_for("flag")
+    queue.started_job_registry.cleanup(timestamp=time.time() + 200)
+    job = harness.job(accepted)
+    assert (job["status"], job["error"]["code"]) == ("failed", "worker_lost")
+    (harness.dir / "end-first").touch()
+    time.sleep(3)
+    worker.terminate()
+    worker.communicate(timeout=20)
+    assert harness.job(accepted) == job
+
+
+def _bad_entry(harness, kind: str) -> None:
+    queue, bad_id = harness.rag.jobs._queue, uuid.uuid4().hex
+    connection, bad_key = queue.connection, f"rq:job:{bad_id}"
+    fields = {"data": b"x", "origin": harness.name, "status": "started", "retries_left": 1, "meta": "{}"}
+    if kind == "queued id":
+        connection.lpush(queue.key, b"\xff\xfe")
+    elif kind == "open id":
+        connection.sadd(f"contextly:open-jobs:{harness.name}", b"\xff\xfe")
+    elif kind == "started id":
+        connection.zadd(queue.started_job_registry.key, {b"\xff:1": 1, bad_id: 1})
+    elif kind == "scheduled id":
+        connection.zadd(queue.scheduled_job_registry.key, {b"\xff": 1})
+    elif kind == "wrong type":
+        connection.sadd(f"contextly:open-jobs:{harness.name}", bad_id)
+        connection.set(bad_key, "x", ex=600)
+    else:
+        connection.sadd(f"contextly:open-jobs:{harness.name}", bad_id)
+        connection.hset(bad_key, mapping=fields | ({"status": "bogus"} if kind != "meta" else {}))
+        connection.expire(bad_key, 600)
+        if kind == "started job":
+            connection.zadd(queue.started_job_registry.key, {f"{bad_id}:1": 1})
+        elif kind == "scheduled job":
+            connection.zadd(queue.scheduled_job_registry.key, {bad_id: 1})
+
+
+@pytest.mark.parametrize("lost", ["started", "scheduled"])
+@pytest.mark.parametrize("kinds", [("queued id", "open id", "wrong type", "meta"), ("started id", "started job"), ("scheduled id", "scheduled job")])
+def test_a_job_nobody_can_read_does_not_hold_up_the_others(harness, kinds, lost):
+    """RQ's cleanup and its scheduler, like our own check, stopped at the first broken entry, on every worker."""
+    accepted = harness.upload()
+    queue, job_id = harness.rag.jobs._queue, accepted.json()["job_id"]
+    queue.remove(job_id)
+    queue.connection.hset(f"rq:job:{job_id}", "status", lost)
+    if lost == "started":
+        queue.connection.zadd(queue.started_job_registry.key, {f"{job_id}:1": 1})
+    else:
+        queue.connection.zadd(queue.scheduled_job_registry.key, {job_id: 1})
+    for kind in kinds:
+        _bad_entry(harness, kind)
+    harness.worker(FAST + "; redis_queue.CLEANUP_LOCK_SECONDS = 2; redis_queue.RECONNECT_SECONDS = 0.2", burst=False)
+    assert harness.wait(accepted, "succeeded", "failed", timeout=30)["status"] == "succeeded"
+    deadline = time.monotonic() + 15
+    keys = f"contextly:open-jobs:{harness.name}", queue.intermediate_queue_key, queue.started_job_registry.key, queue.scheduled_job_registry.key
+    while queue.connection.exists(*keys) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not queue.connection.exists(*keys)
+
+
+@pytest.mark.parametrize("place", ["queued", "started", "scheduled"])
+def test_a_job_that_rq_still_holds_is_left_alone(harness, monkeypatch, place):
+    """Otherwise any job that runs for 15 seconds would be started a second time."""
+    monkeypatch.setattr(harness.module, "STRANDED_SECONDS", 0)
+    job_id = harness.upload().json()["job_id"]
+    queue = harness.rag.jobs._queue
+    if place != "queued":
+        queue.remove(job_id)
+        entry, registry = (f"{job_id}:1", queue.started_job_registry) if place == "started" else (job_id, queue.scheduled_job_registry)
+        queue.connection.zadd(registry.key, {entry: time.time() + 60})
+    queue.connection.hset(f"rq:job:{job_id}", "status", place)
+    worker = harness.module._build_worker(harness.settings)
+    for _ in range(3):
+        harness.module._reconcile(worker, worker.queues[0], harness.settings.upload_dir)
+    assert queue.connection.hget(f"rq:job:{job_id}", "retries_left") == b"3"
+    assert queue.job_ids == ([job_id] if place == "queued" else [])
+
+
+def test_checking_for_lost_jobs_costs_the_same_for_any_number_of_waiting_jobs(harness, monkeypatch):
+    from redis.connection import Connection
+
+    queue = harness.rag.jobs._queue
+    worker = harness.module._build_worker(harness.settings)
+    sent = []
+    send = Connection.send_packed_command
+    monkeypatch.setattr(Connection, "send_packed_command", lambda self, *a, **k: (sent.append(1), send(self, *a, **k))[1])
+
+    def round_trips() -> int:
+        sent.clear()
+        harness.module._reconcile(worker, worker.queues[0], harness.settings.upload_dir)
+        return len(sent)
+
+    harness.upload()
+    one = round_trips()
+    for _ in range(50):
+        job_id = uuid.uuid4().hex
+        queue.enqueue(harness.module.execute, job_id=job_id, meta={"owner": "x", "source": "a.md", "retries": 0})
+        queue.connection.sadd(f"contextly:open-jobs:{harness.name}", job_id)
+    assert round_trips() == one
+
+
+def test_an_idle_worker_has_no_thread_that_can_delay_its_stop(harness):
+    """RQ listens for remote commands on a thread. Stopping it took 60 seconds in about 1 of 40 stops, and each outage leaked one."""
+    worker = harness.module._build_worker(harness.settings)
+    worker.subscribe()
+    try:
+        assert worker.pubsub_thread is None
+    finally:
+        worker.unsubscribe()
+
+
+@pytest.mark.skipif(not Path("/proc/self/ns/pid_for_children").exists(), reason="needs Linux")
+def test_a_stop_request_works_before_redis_was_ever_reached(harness):
+    """As a container's first process, a worker ignores SIGTERM until it installs a handler."""
+    code = "; redis_queue.RECONNECT_SECONDS = 60; os.environ['REDIS_URL'] = 'redis://127.0.0.1:1/0'"
+    code += "; signal.signal(signal.SIGTERM, signal.SIG_IGN); (flag.parent / 'up').touch()"
+    worker = harness.worker(FAST + code, burst=False)
+    harness.wait_for("up")
+    time.sleep(2)
+    worker.terminate()
+    worker.communicate(timeout=10)
+    assert worker.returncode == 0
+
+
+def test_a_worker_calls_back_nobody_named_in_redis(harness, monkeypatch):
+    accepted = harness.upload()
+    job = harness.module._build_worker(harness.settings).queues[0].fetch_job(accepted.json()["job_id"])
+    for name in ("success", "failure", "stopped"):
+        setattr(job, f"_{name}_callback_name", "os.abort")
+    assert (job.success_callback, job.failure_callback, job.stopped_callback) == (None, None, None)
+    from rq.job import Job
+
+    monkeypatch.setattr(Job, "send_webhooks", lambda *a, **k: pytest.fail("sent"))
+    job.send_webhooks("finished")
+
+
+def test_redis_errors_do_not_reach_a_running_job(harness, monkeypatch):
+    from redis.exceptions import ConnectionError as Gone
+    from rq import Worker
+
+    def gone(*args, **kwargs):
+        raise Gone("away")
+
+    worker = harness.module._build_worker(harness.settings)
+    monkeypatch.setattr(Worker, "maintain_heartbeats", gone)
+    monkeypatch.setattr(Worker, "set_shutdown_requested_date", gone)
+    worker.maintain_heartbeats(None, None)
+    worker.set_shutdown_requested_date()
+
+
+def test_an_idle_worker_that_missed_its_signal_stops_at_the_next_heartbeat(harness, monkeypatch):
+    from rq.exceptions import StopRequested
+
+    worker = harness.module._build_worker(harness.settings)
+    monkeypatch.setattr(type(worker), "stopping", True)
+    worker._state = "idle"
+    with pytest.raises(StopRequested):
+        worker.heartbeat()
+
+
+def test_rqs_own_cleanup_of_half_taken_jobs_is_off(harness):
+    job_id = harness.upload().json()["job_id"]
+    queue = harness.rag.jobs._queue
+    queue.remove(job_id)
+    queue.connection.rpush(queue.intermediate_queue_key, job_id)
+    worker = harness.module._build_worker(harness.settings)
+    seen = queue.intermediate_queue.get_first_seen_key(job_id)
+    queue.connection.set(seen, time.time() - 120, ex=600)
+    worker.queues[0].intermediate_queue.cleanup(worker, worker.queues[0])
+    queue.connection.delete(seen)
+    assert queue.connection.lrange(queue.intermediate_queue_key, 0, -1) == [job_id.encode()]

@@ -56,6 +56,8 @@ services:
   worker:
     <<: *contextly
     command: ["contextly", "worker"]
+    # Passes SIGTERM on while Python is still starting, when a container's first process would ignore it.
+    init: true
     # Queries come first when the CPU is full. `nice` does not reach across containers.
     cpu_shares: 256
     healthcheck:
