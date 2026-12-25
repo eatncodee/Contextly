@@ -606,7 +606,12 @@ or `abstained:<policy>`).
 `false_refusal_rate` / `error_rate` may not rise, by more than `--tolerance`
 (0.02). CI runs the gate on every pull request, fails the build on a
 regression, and posts the comparison as a PR comment.
-`--update-baseline` records an intended change.
+`--update-baseline` records an intended change. The gate keeps cross-encoder
+scores in `.contextly/rerank.db`, which CI restores between runs, so only
+question and passage pairs it has not scored before reach the model. Changing
+the model's files, its libraries, or `generation/reranker.py` scores everything
+again. `bench` and `--update-baseline` do not use them, because they record
+latencies.
 
 ## Autopilot: diagnose, optimize, learn from traffic
 
