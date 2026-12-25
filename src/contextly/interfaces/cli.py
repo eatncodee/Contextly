@@ -282,6 +282,8 @@ def main(argv: list[str] | None = None) -> None:
                 indent=2,
             )
         )
+        if report.failed:
+            raise SystemExit(1)
         return
 
     if args.command == "query":

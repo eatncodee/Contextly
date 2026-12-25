@@ -203,7 +203,7 @@ class _Variants:
         if owner is None:
             box = self.stack.enter_context(sandbox(root=self.root))
             owner = ProductionRAG(box.settings(settings))
-            report = owner.ingest(self.corpus)
+            report = owner.ingest(self.corpus).whole()
             self.say(f"indexed {report.chunks_written} chunks for {settings.chunker}/{settings.chunk_size}")
             self._indexes[key] = owner
         variant = copy.copy(owner)
