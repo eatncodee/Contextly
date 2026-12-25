@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Iterator
+from itertools import groupby
 from pathlib import Path
 
 from docx import Document
+from docx.document import Document as DocxDocument
+from docx.table import _Cell
+from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
 
 from contextly.domain import LoadedDocument, Page
@@ -128,7 +133,19 @@ def _docx_text(content: bytes) -> str:
         document = Document(io.BytesIO(content))
     except Exception as exc:
         raise UnreadableFile(f"Error processing DOCX: {exc}") from exc
-    return "\n".join(paragraph.text for paragraph in document.paragraphs).strip()
+    return "\n".join(_docx_lines(document)).strip()
+
+
+def _docx_lines(container: DocxDocument | _Cell) -> Iterator[str]:
+    for block in container.iter_inner_content():
+        if isinstance(block, Paragraph):
+            yield block.text
+            continue
+        for row in block.rows:
+            # A merged cell is listed once for every column it covers.
+            cells = [cell for _, (cell, *_rest) in groupby(row.cells, key=lambda cell: cell._tc)]
+            # The leading bar keeps the chunker from taking a row for a heading.
+            yield f"| {' | '.join(' '.join(' '.join(_docx_lines(cell)).split()) for cell in cells)} |"
 
 
 def _txt_text(content: bytes) -> str:

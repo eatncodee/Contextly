@@ -1,11 +1,13 @@
 """Loaders return pages. They do not chunk, embed, or write the index."""
 
+import io
 from pathlib import Path
 
 import pytest
 from docx import Document
 
 from contextly.ingestion.loaders import UnsupportedFileType, load_bytes, load_document
+from contextly.ingestion.strategies import SectionAwareChunker
 
 
 def _simple_pdf(lines: list[str]) -> bytes:
@@ -66,6 +68,39 @@ def test_docx_loader_keeps_paragraph_text(tmp_path: Path):
     assert loaded.file_type == "docx"
     assert loaded.pages[0].number == 1
     assert "30 days" in loaded.text
+
+
+def test_docx_tables_are_read_where_they_stand():
+    document = Document()
+    document.add_paragraph("Prices for this year.")
+    table = document.add_table(rows=3, cols=3)
+    for row, values in zip(table.rows, [("PLAN", "PRICE", ""), ("1 GOLD", "USD 45", "per\nmonth"), ("Wide", "", "x")], strict=True):
+        for cell, value in zip(row.cells, values, strict=True):
+            cell.text = value
+    table.cell(2, 0).merge(table.cell(2, 1))
+    table.cell(1, 0).add_table(rows=1, cols=1).cell(0, 0).text = "nested"
+    document.add_paragraph("Prices exclude tax.")
+    content = io.BytesIO()
+    document.save(content)
+    assert load_bytes("prices.docx", content.getvalue()).text.splitlines() == [
+        "Prices for this year.",
+        "| PLAN | PRICE |  |",
+        "| 1 GOLD | nested | | USD 45 | per month |",
+        "| Wide | x |",
+        "Prices exclude tax.",
+    ]
+
+
+def test_no_table_row_is_taken_for_a_heading():
+    document = Document()
+    table = document.add_table(rows=4, cols=1)
+    values = ["ALL CAPS ROW", "1 Numbered", "# Marked", "TOTAL AMOUNT"]
+    for row, value in zip(table.rows, values, strict=True):
+        row.cells[0].text = value
+    content = io.BytesIO()
+    document.save(content)
+    chunks = SectionAwareChunker(800, 0).chunk(load_bytes("t.docx", content.getvalue()))
+    assert all(value in chunks[0].body for value in values)
 
 
 def test_unknown_suffix_is_rejected():
