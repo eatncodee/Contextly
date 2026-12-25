@@ -78,6 +78,7 @@ def test_an_evaluation_leaves_only_the_callers_documents(url, tmp_path, evaluate
     else:
         evaluate(settings, corpus, tmp_path / "sandboxes")
     assert _state(url) == before
+    assert not own.store._conn.closed and not own.store._write_conn.closed
     assert own.store.count() == 1
 
 
@@ -98,7 +99,8 @@ def test_an_interrupted_write_does_not_block_the_cleanup(url, tmp_path):
 
 def test_another_session_cannot_hold_up_the_cleanup(url, tmp_path, monkeypatch, caplog):
     monkeypatch.setattr("contextly.indexing.pgvector._DROP_WAIT", "200ms")
-    with psycopg.connect(url) as other, sandbox(root=tmp_path / "sandboxes") as box:
+    limit = "-c idle_in_transaction_session_timeout=5000"  # so a cleanup without a limit fails here, and does not hang
+    with psycopg.connect(url, options=limit) as other, sandbox(root=tmp_path / "sandboxes") as box:
         rag = ProductionRAG(box.settings(_pgvector(url)))
         other.execute(sql.SQL("SELECT FROM {}").format(sql.Identifier(rag.store._table)))
     assert "sandbox.drop_failed" in [record.message for record in caplog.records]
