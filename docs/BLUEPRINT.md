@@ -675,10 +675,11 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 | `job.queued`, `job.succeeded`, `job.attempt_failed`, `job.failed`, `job.dropped` | Each upload, with `job_id` and the `request_id` that sent it |
 | `ingest.finished`, `ingest.failed` | Each file, with load, chunk, embed, and write time |
 | `query.finished` | Each query, with stage times, guard outcome, and top score |
+| `sandbox.drop_failed` | An evaluation could not drop its Postgres table |
 | `answer.degraded`, `answer.model_failed`, `llm.retry` | The model path retried or fell back |
 | `breaker.opened`, `breaker.half_open`, `breaker.closed` | Circuit changes |
 | `agent.finished`, `agent.tool_failed`, `agent.planner_failed` | Agent runs |
-| `app.ready`, `index.reset`, `source.deleted`, `sandbox.expired`, `sandbox.drop_failed`, `auth.disabled` | Lifecycle |
+| `app.ready`, `index.reset`, `source.deleted`, `sandbox.expired`, `auth.disabled` | Lifecycle |
 
 Logs never hold questions, answers, document text, filenames, API keys, or
 connection strings. A document appears as `doc_id`, a hash of its source name.
