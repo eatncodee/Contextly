@@ -9,6 +9,11 @@ because the runners differ in speed from each other and from the ledger's machin
 - **Code blocks:** `6ce7812`. A line in a fenced code block is not a heading. The
   later commits on that branch split this corpus into exactly the same chunks.
 
+Headings: quality is higher in 9 profiles and lower in 2, by 0.0008 on average.
+Code blocks, compared with that: lower in 12 and higher in 3, by 0.0023 on
+average, with more false refusals in 8 and fewer in 4. No metric here measures
+the section named in a citation, which is what that change corrects.
+
 | Profile | Quality: before → headings → code blocks | Recall: before → headings → code blocks | Citation support: before → headings → code blocks | False refusals: before → headings → code blocks | Chunks |
 | --- | --- | --- | --- | --- | --- |
 | 01-fixed | 0.3495 → 0.3443 → 0.3509 | 0.4023 → 0.3906 → 0.3919 | 0.2591 → 0.2500 → 0.2487 | 0.3750 → 0.3750 → 0.3594 | 1915 → 1920 → 1927 |

@@ -181,6 +181,7 @@ def test_lines_of_tildes_in_plain_text_are_not_code():
         "```\n# Refunds\n\n30 days.",
         "```inline``` code\n\n# Refunds\n\n30 days.\n\n```\ncode\n```",
         "```sh\nnever closed\n\n# Refunds\n\n30 days.\n\n```yaml\na: 1\n```",
+        "```sh\nnever closed\n\n# Refunds\n\n30 days.\n\n- ```\n  a: 1\n  ```",
         "- ```sh\n  # one\n  ```\n\n# Refunds\n\n30 days.\n\n```yaml\n# two\n```",
         "1. ```\n   # one\n   ```\n\n# Refunds\n\n30 days.\n\n```\n# two\n```",
     ],
