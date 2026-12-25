@@ -126,6 +126,13 @@ is present.
 - Recovery ran a job twice when several workers looked at once, and one-worker
   tests could not show it. Test anything that every worker does with several at
   the same time. Checked by `test_several_workers_restart_a_lost_job_once`.
+- RQ lets a second attempt at a job overwrite the first one's status, so an
+  indexed upload could end as failed. Read and write results only through
+  `_record` and `_result` in `jobs/redis_queue.py`. Checked by
+  `test_the_first_attempt_to_end_decides_the_result`.
+- One broken entry in Redis stopped recovery for every job. Handle entries one at
+  a time, and read jobs only through `_load`. Checked by
+  `test_a_job_nobody_can_read_does_not_hold_up_the_others`.
 - The crash test passed with no kills and with leaked files. A test that causes
   faults must fail when too few happened. Checked by `--min-kills` in
   `scripts/crash_test.py`.

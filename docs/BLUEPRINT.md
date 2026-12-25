@@ -370,6 +370,12 @@ the number.
 - When a whole worker dies, an idle worker restarts its job within 3 minutes.
   If every worker is busy, that waits until one finishes a job. A job lost on
   all four attempts fails with `worker_lost`.
+- A worker cut off from Redis for a minute is taken for dead, so a job can run
+  twice at once. The first attempt to end decides the result, which never
+  changes after that. If the last attempt was given up on but still running, the
+  job can say `worker_lost` although the document was indexed.
+- An entry in Redis that is not a readable job is dropped (`job.unreadable`), and
+  the other jobs go on.
 - SIGTERM lets a worker finish its job first. Compose allows 2 minutes.
 - Workers survive a Redis outage. A job that runs through one finishes, or is
   run again if it ended while Redis was away.
