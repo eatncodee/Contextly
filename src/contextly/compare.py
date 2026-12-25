@@ -40,7 +40,7 @@ def evaluate_chunker(
         )
         rag = ProductionRAG(tuned)
         try:
-            ingested = rag.ingest(corpus)
+            ingested = rag.ingest(corpus).whole()
             reports = [_score(rag, sample, evaluator) for sample in samples]
         finally:
             rag.reset()

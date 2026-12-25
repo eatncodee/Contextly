@@ -136,7 +136,7 @@ def run_agent_eval(
     results: list[TaskResult] = []
     with sandbox(root=sandbox_root) as box:
         rag = ProductionRAG(replace(box.settings(settings), agent_memory_path=box.path / "agent.db"))
-        rag.ingest(corpus)
+        rag.ingest(corpus).whole()
         for task in tasks:
             results.append(_run(build_agent(rag, ConversationMemory(":memory:")), task, memory=True))
             if task.kind.startswith("follow-up"):
