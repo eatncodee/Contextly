@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import multiprocessing
 import os
 import re
 import shutil
@@ -34,6 +35,7 @@ from redis import Redis
 from redis.backoff import NoBackoff
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from redis.retry import Retry as RedisRetry
 from rq import Queue, Retry, Worker, get_current_job
 from rq.exceptions import NoSuchJobError, StopRequested, TimeoutFormatError
@@ -48,6 +50,7 @@ from contextly.indexing.base import open_store
 from contextly.indexing.embeddings import build_embedder
 from contextly.ingestion.strategies import build_chunker
 from contextly.jobs.base import (
+    ERROR_MESSAGES,
     JOB_QUEUES,
     RETRY_DELAYS,
     Execute,
@@ -61,6 +64,7 @@ from contextly.jobs.base import (
 from contextly.jobs.runner import IndexParts, run_job, upload_path
 from contextly.logs import get_logger, log_context
 from contextly.redis_client import connect
+from contextly.resilience import RetryPolicy, call_with_retry
 
 logger = get_logger(__name__)
 
@@ -77,6 +81,8 @@ CLEANUP_LOCK_SECONDS = 30
 # A stored upload without a job: the API died before queueing it, or Redis lost its data.
 ORPHANED_SECONDS = 24 * 3600
 RECONNECT_SECONDS = 2
+# The work is done by then, so wait up to about 30 seconds for Redis before giving it up.
+RECORD_RETRY = RetryPolicy(max_attempts=6, base_delay=1.0, max_delay=16.0)
 
 _STATES: dict[str, JobState] = {"started": "running", "scheduled": "retrying"}
 _ENDED = frozenset({"finished", "failed", "stopped", "canceled"})
@@ -141,12 +147,12 @@ class RedisJobQueue:
                 return None
             common: dict[str, Any] = {"job_id": job_id, "owner": job.meta["owner"], "source": job.meta["source"]}
             result = _result(job)
+            if result is not None:
+                return _stored_status(common, result)
         except _Unreadable:
             return None
         except RedisError as exc:
             raise QueueUnavailable("Redis is not reachable") from exc
-        if result is not None:
-            return JobStatus(**common, **result)
         state = str(job.get_status(refresh=False).value)
         attempts = _retried(job) + (state not in _WAITING)
         waiting: JobState = "retrying" if attempts else "queued"
@@ -191,7 +197,11 @@ def execute(payload: dict[str, Any]) -> None:
             if not current.retries_left:
                 logger.exception("job.failed", reason="dependency_unavailable")
             raise RetryLater(type(exc).__name__) from None
-        _record(current.connection, current.id, result | {"attempts": attempt})
+        call_with_retry(
+            lambda: _record(current.connection, current.id, result | {"attempts": attempt}),
+            RECORD_RETRY,
+            is_transient=lambda exc: isinstance(exc, (RedisConnectionError, RedisTimeoutError)),
+        )
 
 
 def _open_index(settings: Settings) -> IndexParts:
@@ -273,8 +283,7 @@ def _result_key(job_id: str) -> str:
 def _record(connection: Redis, job_id: str, result: dict[str, Any]) -> dict[str, Any]:
     """Store how a job ended, unless an earlier attempt already did. Returns the result that counts."""
     key = _result_key(job_id)
-    # Outlives RQ's record, so that no job is ever seen as ended without a result.
-    if connection.set(key, json.dumps(result), nx=True, ex=KEEP_SECONDS + 3600):
+    if connection.set(key, json.dumps(result), nx=True):  # `_forget` sets when it expires
         return result
     return json.loads(connection.get(key) or json.dumps(result))
 
@@ -292,6 +301,14 @@ def _result(job: Job) -> dict[str, Any] | None:
     noted, during = job.meta.get("error") or ("", 0)
     error = noted if during == attempts else "worker_lost"
     return _record(job.connection, job.id, {"status": "failed", "error_code": error, "attempts": attempts})
+
+
+@_untrusted()
+def _stored_status(common: dict[str, Any], result: dict[str, Any]) -> JobStatus:
+    found = JobStatus(**common, **result)
+    if found.error_code is not None and found.error_code not in ERROR_MESSAGES:
+        raise _Unreadable("unknown error code")
+    return found
 
 
 def _ended(connection: Redis, job_id: str) -> bool:
@@ -333,6 +350,9 @@ class _IngestWorker(Worker):
     def set_shutdown_requested_date(self) -> None:
         with contextlib.suppress(RedisError):  # informational, and must not end the running job
             super().set_shutdown_requested_date()
+
+    def stop_scheduler(self) -> None:
+        _stop_scheduler()
 
     def run_maintenance_tasks(self) -> None:
         queue = self.queues[0]
@@ -397,7 +417,9 @@ def _forget(queue: Queue, job_id: str, upload_dir: Path) -> None:
     """Clean up after a job that is over. Its status can still be read until RQ's record expires."""
     _discard(queue, job_id)
     queue.connection.hdel(_stranded_key(queue), job_id)
-    queue.connection.expire(Job.key_for(job_id), KEEP_SECONDS, nx=True)  # RQ sets this only on jobs it ended itself
+    # The result must outlive RQ's record, which alone would say that the job never ended.
+    queue.connection.expire(_result_key(job_id), KEEP_SECONDS + 3600)
+    queue.connection.expire(Job.key_for(job_id), KEEP_SECONDS)
     if _ENTRY.fullmatch(job_id.encode()):
         shutil.rmtree(upload_dir / job_id, ignore_errors=True)
 
@@ -498,7 +520,11 @@ def _reconcile(worker: Worker, queue: Queue, upload_dir: Path) -> None:
 def _claim_stranded(connection: Redis, stranded_key: str, job_id: str) -> bool:
     connection.hsetnx(stranded_key, job_id, time.time())
     since = connection.hget(stranded_key, job_id)
-    if not since or time.time() - float(since) < STRANDED_SECONDS:
+    try:
+        if not since or time.time() - float(since) < STRANDED_SECONDS:
+            return False
+    except ValueError:
+        connection.hdel(stranded_key, job_id)  # the next look starts counting again
         return False
     return bool(connection.eval(_CLAIM, 1, stranded_key, job_id, since))
 
@@ -566,12 +592,21 @@ def run_worker(settings: Settings, burst: bool = False) -> None:
             if burst or _IngestWorker.stopping:
                 break
             time.sleep(RECONNECT_SECONDS)
+    _stop_scheduler()  # still there if the signal came before RQ was ready to clean up
     logger.info("worker.stopped")
 
 
 def _stop(signum: Any, frame: Any) -> None:
     _IngestWorker.stopping = True
     raise StopRequested
+
+
+def _stop_scheduler() -> None:
+    """RQ asks once and then waits for ever, but a process that has just been forked can miss a signal."""
+    for process in multiprocessing.active_children():
+        while process.is_alive():
+            process.terminate()
+            process.join(1)
 
 
 def _require_shared_store(settings: Settings) -> None:

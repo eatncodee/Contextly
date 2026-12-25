@@ -57,6 +57,7 @@ class Harness:
         collection = f"test_{uuid.uuid4().hex[:8]}"
         self.dir = tmp_path
         self.workers: list[subprocess.Popen] = []
+        self.accepted: list[str] = []
         monkeypatch.setattr(redis_queue, "RETRY_DELAYS", (1, 1, 1))
         self.settings = Settings(
             embedding_provider="local-hash", vector_store="pgvector", database_url=os.environ["DATABASE_URL"],
@@ -68,7 +69,9 @@ class Harness:
         self.name = self.rag.jobs._queue.name
 
     def upload(self, content: bytes = DOC, name: str = "a.md"):
-        return self.client.post("/ingest", files={"file": (name, content)})
+        accepted = self.client.post("/ingest", files={"file": (name, content)})
+        self.accepted += [accepted.json()["job_id"]] if accepted.status_code == 202 else []
+        return accepted
 
     def job(self, accepted) -> dict:
         assert accepted.status_code == 202, accepted.text
@@ -110,8 +113,17 @@ class Harness:
                 worker.wait()
         queue = self.rag.jobs._queue
         queue.connection.delete(f"contextly:open-jobs:{self.name}", f"contextly:stranded-jobs:{self.name}")
+        for job_id in self.accepted:
+            queue.connection.delete(f"contextly:job-result:{job_id}")
         queue.delete(delete_jobs=True)
         self.rag.store.reset()
+
+    def wait_until_no_uploads(self) -> None:
+        """A worker deletes the file just after it stores the result."""
+        deadline = time.monotonic() + 20
+        while list(self.settings.upload_dir.iterdir()):
+            assert time.monotonic() < deadline, "an upload was left on disk"
+            time.sleep(0.05)
 
     def wait_for(self, name: str) -> None:
         """Until a worker's patch has created this file in `TEST_DIR`."""
@@ -237,7 +249,7 @@ def test_an_unreachable_database_is_retried_and_then_reported(harness):
     harness.worker(burst=False, database_url="postgresql://postgres:x@127.0.0.1:1/none")
     job = harness.wait(accepted, "failed")
     assert (job["attempts"], job["error"]["code"]) == (4, "dependency_unavailable")
-    assert list(harness.settings.upload_dir.iterdir()) == []
+    harness.wait_until_no_uploads()
 
 
 def test_a_job_that_runs_too_long_is_stopped_and_not_repeated(harness, monkeypatch):
@@ -410,10 +422,7 @@ def test_a_job_whose_worker_dies_every_time_fails_and_leaves_no_file(harness):
     )
     job = harness.wait(accepted, "failed")
     assert (job["attempts"], job["error"]["code"]) == (4, "worker_lost")
-    deadline = time.monotonic() + 20
-    while list(harness.settings.upload_dir.iterdir()) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert list(harness.settings.upload_dir.iterdir()) == []
+    harness.wait_until_no_uploads()
 
 
 def test_reconciling_keeps_files_of_waiting_and_just_stored_uploads(harness):
@@ -752,3 +761,102 @@ def test_rqs_own_cleanup_of_half_taken_jobs_is_off(harness):
     worker.queues[0].intermediate_queue.cleanup(worker, worker.queues[0])
     queue.connection.delete(seen)
     assert queue.connection.lrange(queue.intermediate_queue_key, 0, -1) == [job_id.encode()]
+
+
+def test_a_worker_stops_even_if_its_scheduler_process_misses_the_signal(harness):
+    """A signal within a millisecond of the fork is lost, and RQ then waited for ever."""
+    patch = """
+    from rq.scheduler import RQScheduler
+    real = RQScheduler.request_stop
+    RQScheduler.request_stop = lambda self, *a: real(self, *a) if not once() else None
+    """.replace("\n    ", "\n")
+    worker = harness.worker(FAST + patch, burst=False)
+    connection = harness.rag.jobs._queue.connection
+    deadline = time.monotonic() + 30
+    while len(_tree(worker.pid)) < 2 or not connection.smembers(f"rq:workers:{harness.name}"):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    time.sleep(2)
+    family = _tree(worker.pid)
+    worker.terminate()
+    worker.communicate(timeout=15)
+    assert worker.returncode == 0 and (harness.dir / "flag").exists()
+    assert not [pid for pid in family if Path(f"/proc/{pid}").exists()]
+
+
+def test_a_stop_before_rq_can_clean_up_leaves_no_process(harness):
+    patch = """
+    from rq import Worker
+    start = Worker._start_scheduler
+    Worker._start_scheduler = lambda self, *a, **k: (start(self, *a, **k), flag.touch(), time.sleep(60))
+    """.replace("\n    ", "\n")
+    worker = harness.worker(FAST + patch, burst=False)
+    harness.wait_for("flag")
+    family = _tree(worker.pid)
+    worker.terminate()
+    worker.communicate(timeout=15)
+    assert len(family) == 2 and not [pid for pid in family if Path(f"/proc/{pid}").exists()]
+
+
+def test_a_broken_time_does_not_stop_recovery(harness):
+    accepted, other = harness.upload(), harness.upload(name="b.md")
+    queue = harness.rag.jobs._queue
+    for upload in (accepted, other):
+        job_id = upload.json()["job_id"]
+        queue.remove(job_id)
+        queue.connection.hset(f"rq:job:{job_id}", "status", "started")
+    queue.connection.hset(f"contextly:stranded-jobs:{harness.name}", accepted.json()["job_id"], "x")
+    harness.worker(FAST, burst=False)
+    for upload in (accepted, other):
+        assert harness.wait(upload, "succeeded", "failed")["status"] == "succeeded"
+
+
+def test_a_short_outage_does_not_lose_the_result_of_the_last_attempt(harness):
+    from support import TcpProxy
+
+    with TcpProxy(os.environ["REDIS_URL"]) as proxy:
+        accepted = harness.upload()
+        harness.rag.jobs._queue.connection.hset(f"rq:job:{accepted.json()['job_id']}", "retries_left", 0)
+        patch = f"""
+        os.environ["REDIS_URL"] = {proxy.url!r}
+        record = redis_queue._record
+        redis_queue._record = lambda *a: (once() and time.sleep(0.5), record(*a))[1]
+        """
+        harness.worker(patch, burst=False)
+        harness.wait_for("flag")
+        proxy.stop()
+        time.sleep(2)
+        proxy.start()
+        assert harness.wait(accepted, "succeeded", "failed")["status"] == "succeeded"
+
+
+def test_a_result_outlives_the_record_that_says_the_job_never_ended(harness):
+    accepted = harness.upload()
+    job_id, connection = accepted.json()["job_id"], harness.rag.jobs._queue.connection
+    # What a worker leaves behind if it dies just after the job stored its result.
+    harness.module._record(connection, job_id, {"status": "succeeded", "outcome": "indexed", "chunks_written": 1, "attempts": 1})
+    connection.hset(f"rq:job:{job_id}", "status", "started")
+    harness.rag.jobs._queue.remove(job_id)
+    assert connection.ttl(f"contextly:job-result:{job_id}") == -1  # no worker may run for a week
+    worker = harness.module._build_worker(harness.settings)
+    harness.module._reconcile(worker, worker.queues[0], harness.settings.upload_dir)
+    assert harness.job(accepted)["status"] == "succeeded"
+    assert list(harness.settings.upload_dir.iterdir()) == []
+    assert 0 < connection.ttl(f"rq:job:{job_id}") < connection.ttl(f"contextly:job-result:{job_id}")
+
+
+@pytest.mark.parametrize("stored", ["[1]", '"x"', "{broken", '{"status": "failed", "attempts": 1, "error_code": "made_up"}', '{"other": 1}'])
+def test_a_forged_result_is_404(harness, stored):
+    accepted = harness.upload()
+    harness.rag.jobs._queue.connection.set(f"contextly:job-result:{accepted.json()['job_id']}", stored)
+    assert harness.client.get(accepted.json()["status_url"]).status_code == 404
+
+
+def test_a_queued_job_without_an_owner_is_dropped_and_the_next_one_runs(harness):
+    queue = harness.rag.jobs._queue
+    job_id = uuid.uuid4().hex
+    queue.enqueue(harness.module.execute, job_id=job_id, meta={})
+    accepted = harness.upload()
+    log = harness.run()
+    assert harness.job(accepted)["status"] == "succeeded"
+    assert "job.unreadable" in log and "worker.redis_unavailable" not in log and queue.connection.ttl(f"rq:job:{job_id}") > 0

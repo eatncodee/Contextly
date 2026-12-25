@@ -378,7 +378,7 @@ the number.
   the other jobs go on.
 - SIGTERM lets a worker finish its job first. Compose allows 2 minutes.
 - Workers survive a Redis outage. A job that runs through one finishes, or is
-  run again if it ended while Redis was away.
+  run again if Redis stayed away for about 30 seconds after it ended.
 - While Redis is down, uploads and job status answer 503, and queries and
   `/health` keep working. Redis writes every accepted upload to disk, so jobs
   survive a restart.

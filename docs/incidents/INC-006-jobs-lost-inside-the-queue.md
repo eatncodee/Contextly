@@ -59,6 +59,9 @@ A later review of these fixes, before merging, found more of the same kind:
   fix, 120 of 120 idle stops took about a second.
 - **A worker container ignored SIGTERM until it had reached Redis once.** It now
   installs its own handler first.
+- **The first version of that handler could hang a worker.** RQ asks its scheduler
+  process to stop once and then waits without limit, and a process that has just
+  been forked can miss the signal. The worker now repeats the request.
 - **Eight protections had no test that failed without them.** Each now has one.
 
 ## Guard
