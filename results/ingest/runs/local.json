@@ -1,0 +1,20 @@
+{
+  "label": "local",
+  "documents": 12,
+  "median_document_bytes": 18618,
+  "uploaders": 4,
+  "succeeded": 12,
+  "upload_reply_ms": {
+    "n": 12,
+    "p50": 8.5,
+    "p95": 21.8,
+    "max": 21.8
+  },
+  "upload_complete_ms": {
+    "n": 12,
+    "p50": 26587.3,
+    "p95": 38658.0,
+    "max": 38658.0
+  },
+  "documents_per_minute": 9.6
+}

@@ -1,0 +1,20 @@
+{
+  "label": "redis-1-worker",
+  "documents": 12,
+  "median_document_bytes": 18618,
+  "uploaders": 4,
+  "succeeded": 12,
+  "upload_reply_ms": {
+    "n": 12,
+    "p50": 14.8,
+    "p95": 33.1,
+    "max": 33.1
+  },
+  "upload_complete_ms": {
+    "n": 12,
+    "p50": 31330.8,
+    "p95": 43667.6,
+    "max": 43667.6
+  },
+  "documents_per_minute": 8.5
+}
