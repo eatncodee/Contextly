@@ -118,6 +118,8 @@ class Harness:
             queue.connection.delete(f"contextly:job-result:{job_id}")
         queue.delete(delete_jobs=True)
         self.rag.store.reset()
+        for connection in (self.rag.store._conn, self.rag.store._write_conn):  # type: ignore[attr-defined]
+            connection.close()  # Postgres allows 100 by default, which one run of all these tests would use up
 
     def wait_until_no_uploads(self) -> None:
         """A worker deletes the file just after it stores the result."""
