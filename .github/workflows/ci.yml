@@ -12,7 +12,7 @@ jobs:
         profiles: ["01-fixed 02-overlap 03-section 04-bm25 05-bge-dense 06-bge-hybrid 07-heuristic-rerank", "08-cross-encoder", "09-cross-encoder-k40", "10-recursive", "11-semantic", "12-parent-child", "13-section-small", "14-multi-query", "production"]
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ matrix.when == 'before' && '55b88b17af48406a4753f7b7ddb0e0158a83167d' || '9f0dc17d2545f42dc3f4a48a7d5236774952099b' }}" }
+        with: { ref: "${{ matrix.when == 'before' && '55b88b17af48406a4753f7b7ddb0e0158a83167d' || '6ce78124e7cbb9101e13001407f3fc791e2d82ad' }}" }
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --extra local
       - run: |
