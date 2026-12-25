@@ -52,8 +52,9 @@ from contextly.jobs.base import (
     QueueFull,
     QueueUnavailable,
 )
-from contextly.jobs.runner import IndexParts, discard, run_job, upload_path
+from contextly.jobs.runner import IndexParts, run_job, upload_path
 from contextly.logs import get_logger, log_context
+from contextly.redis_client import connect
 
 logger = get_logger(__name__)
 
@@ -188,7 +189,6 @@ def execute(payload: dict[str, Any]) -> dict[str, Any]:
             current.save_meta()
             if not current.retries_left:
                 logger.exception("job.failed", reason="dependency_unavailable")
-                discard(job)
             raise RetryLater(type(exc).__name__) from None
         return {"error_code": None, "outcome": result.outcome, "chunks_written": result.chunks_written}
 
@@ -277,6 +277,19 @@ class _IngestWorker(Worker):
             # The job does not need Redis until it ends, so an outage must not cost the work done so far.
             logger.warning("worker.redis_unavailable", error_type=type(exc).__name__)
 
+    def execute_job(self, job: Job, queue: Queue) -> None:
+        # Redis can deliver a job twice: to a worker that was frozen while waiting, or after a lost confirmation.
+        if _statuses(self.connection, [job.id])[job.id] not in _ENDED:
+            super().execute_job(job, queue)
+            if _statuses(self.connection, [job.id])[job.id] not in _ENDED:
+                return
+        _forget(queue, job.id, self.upload_dir)
+
+    def handle_job_success(self, job: Job, queue: Queue, *args: Any, **kwargs: Any) -> None:
+        super().handle_job_success(job, queue, *args, **kwargs)
+        # Another worker schedules a retry if it took this one for dead.
+        queue.connection.zrem(queue.scheduled_job_registry.key, job.id)
+
     def handle_work_horse_killed(self, job: Job, *args: Any) -> None:
         if job.started_at and (rq_now() - job.started_at).total_seconds() > float(job.timeout or JOB_TIMEOUT_SECONDS):
             # Stuck in native code, where the child's own time limit cannot interrupt it. It would get stuck again.
@@ -295,6 +308,20 @@ def _open_key(queue: Queue) -> str:
     return f"contextly:open-jobs:{queue.name}"
 
 
+def _stranded_key(queue: Queue) -> str:
+    """When each unfinished job was first seen in none of RQ's lists."""
+    return f"contextly:stranded-jobs:{queue.name}"
+
+
+def _forget(queue: Queue, job_id: str, upload_dir: Path) -> None:
+    """Clean up after a job that ended. RQ keeps its record, so its status can still be read."""
+    queue.connection.srem(_open_key(queue), job_id)
+    queue.connection.hdel(_stranded_key(queue), job_id)
+    queue.connection.lrem(queue.intermediate_queue_key, 0, job_id)
+    if re.fullmatch(r"[0-9a-f]{32}", job_id):
+        shutil.rmtree(upload_dir / job_id, ignore_errors=True)
+
+
 def _statuses(connection: Redis, job_ids: list[str]) -> dict[str, str | None]:
     pipeline = connection.pipeline(transaction=False)
     for job_id in job_ids:
@@ -302,15 +329,21 @@ def _statuses(connection: Redis, job_ids: list[str]) -> dict[str, str | None]:
     return {job_id: value.decode() if value else None for job_id, value in zip(job_ids, pipeline.execute(), strict=True)}
 
 
+# Only the worker whose reading is still current gets the job.
+_CLAIM = "return redis.call('HGET', KEYS[1], ARGV[1]) == ARGV[2] and redis.call('HDEL', KEYS[1], ARGV[1]) or 0"
+
+
 def _reconcile(worker: Worker, queue: Queue, upload_dir: Path) -> None:
     """Restart jobs that RQ dropped, and delete uploads whose job is over.
 
-    Several workers may do this at once. At worst a job runs twice, which is safe.
+    Several workers may do this at once, so one must claim a job before it
+    restarts it. Two restarts would use up two of the job's attempts.
     """
     connection, open_key = queue.connection, _open_key(queue)
-    stranded_key = f"contextly:stranded-jobs:{queue.name}"
+    stranded_key = _stranded_key(queue)
     folders = {path.name: path for path in upload_dir.glob("*") if re.fullmatch(r"[0-9a-f]{32}", path.name)}
-    job_ids = sorted({as_text(job_id) for job_id in connection.smembers(open_key)} | folders.keys())
+    listed = [*connection.smembers(open_key), *connection.lrange(queue.intermediate_queue_key, 0, -1)]
+    job_ids = sorted({as_text(job_id) for job_id in listed} | folders.keys())
     if not job_ids:
         return
     # Status, lists, status: a job unfinished both times and in no list between was not just moving on.
@@ -324,18 +357,15 @@ def _reconcile(worker: Worker, queue: Queue, upload_dir: Path) -> None:
     for job_id in job_ids:
         status, folder = after[job_id], folders.get(job_id)
         if status is None or status in _ENDED:
-            connection.srem(open_key, job_id)
-            connection.hdel(stranded_key, job_id)
-            connection.lrem(queue.intermediate_queue_key, 0, job_id)
-            if folder is not None and (status is not None or _age(folder) > ORPHANED_SECONDS):
-                shutil.rmtree(folder, ignore_errors=True)
+            if status is not None or folder is None or _age(folder) > ORPHANED_SECONDS:
+                _forget(queue, job_id, upload_dir)
         elif before[job_id] is None or job_id in held:
             connection.hdel(stranded_key, job_id)
         else:
             connection.hsetnx(stranded_key, job_id, time.time())
-            if time.time() - float(connection.hget(stranded_key, job_id) or time.time()) >= STRANDED_SECONDS:
+            since = connection.hget(stranded_key, job_id)
+            if since and time.time() - float(since) >= STRANDED_SECONDS and connection.eval(_CLAIM, 1, stranded_key, job_id, since):
                 _restart(worker, queue, job_id)
-                connection.hdel(stranded_key, job_id)
 
 
 def _age(path: Path) -> float:
@@ -413,10 +443,7 @@ def _require_shared_store(settings: Settings) -> None:
 def _connect(settings: Settings, **options: Any) -> Redis:
     if not settings.redis_url:
         raise ValueError("JOB_QUEUE=redis needs REDIS_URL, for example redis://localhost:6379/0")
-    try:
-        return Redis.from_url(settings.redis_url, **options)
-    except ValueError:
-        raise ValueError("REDIS_URL is not a valid Redis address") from None  # the message can quote the password
+    return connect(settings.redis_url, **options)
 
 
 def _build(settings: Settings, execute: Execute) -> RedisJobQueue:

@@ -113,7 +113,6 @@ class LocalJobQueue:
                 self._retry_later(job, self._delays[attempts - 1])
             else:
                 logger.exception("job.failed", reason="dependency_unavailable")
-                discard(job)
                 self._finish(job, status="failed", error_code="dependency_unavailable")
         else:
             self._finish(job, status="succeeded", outcome=result.outcome, chunks_written=result.chunks_written)
@@ -135,6 +134,7 @@ class LocalJobQueue:
             timer.start()
 
     def _finish(self, job: IngestJob, **changes) -> None:
+        discard(job)
         with self._lock:
             self._update(job, **changes)
             self._statuses.move_to_end(job.job_id)

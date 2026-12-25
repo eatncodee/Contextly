@@ -36,6 +36,11 @@ passed when it killed nothing and when files were left behind.
 - The same pass deletes uploads whose job is over, and replaces the RQ cleanup
   that restarted finished jobs.
 - Workers run the ingest function only and work out the file path themselves.
+- A worker claims a lost job before restarting it, and skips a job that already
+  ended. The first version did neither, so several idle workers restarted one
+  job two or three times. A second review caught this.
+- The upload is deleted only after the result is stored. Deleting it first hid the
+  real error when the process died in between.
 - Workers reconnect after an outage, and stop when asked during one.
 
 ## Guard
