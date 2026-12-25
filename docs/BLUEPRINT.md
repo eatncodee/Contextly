@@ -161,7 +161,9 @@ sentence boundary, then overlap by a fixed number of characters inside that
 same section. A heading with no text under it and no heading below it becomes a
 chunk of its own, because it may carry the information ("Closed on Sundays"),
 but once for each section path, because a page header can repeat on every page.
-A line over 200 characters, or without a letter or digit, is never a heading.
+A line over 200 characters, or without a letter or digit, is never a heading,
+and neither is a line in a fenced code block. A fence that is never closed does
+not count, so that it cannot hide the headings after it.
 A heading that only introduces others is in their section paths instead. When a
 strategy other than `section` puts several short sections in one chunk, only one
 of their headings is in its text; the others are in `section_titles` alone, so

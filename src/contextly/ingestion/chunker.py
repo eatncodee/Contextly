@@ -13,6 +13,7 @@ _MARKDOWN = re.compile(r"^(#{1,6})\s+(\S.*)$")
 _NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)(?:[.)])?\s+(\S.{0,120})$")
 _ALL_CAPS = re.compile(r"^[A-Z][A-Z0-9][A-Z0-9 \-:&/]{2,70}$")
 _PAGE = re.compile(r"^@@PAGE:(\d+)@@$")
+_FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})\s*(.*)$")
 MAX_HEADING = 200
 
 
@@ -92,6 +93,7 @@ def chunk_document(
 def _sections(document: LoadedDocument) -> list[_Section]:
     marked = _marked_text(document)
     lines = marked.splitlines()
+    code = _code_lines(lines)
     stack: list[_Heading] = []
     sections: list[_Section] = []
     paths: set[str] = set()
@@ -147,7 +149,7 @@ def _sections(document: LoadedDocument) -> list[_Section]:
             index += 1
             continue
 
-        heading = _heading_at(lines, index)
+        heading = None if index in code else _heading_at(lines, index)
         if heading is not None and (buffer or stack or heading.level > 0):
             # A heading ends the previous body. Underline headings consume
             # the next line as well.
@@ -186,6 +188,27 @@ def _marked_text(document: LoadedDocument) -> str:
         parts.append(f"@@PAGE:{page.number}@@")
         parts.append(page.text)
     return "\n".join(parts)
+
+
+def _code_lines(lines: list[str]) -> set[int]:
+    """Lines in fenced code blocks, where `# text` is a comment.
+
+    A fence that is never closed opens nothing. Markdown would run it to the end
+    of the document, and one stray fence would then hide every later heading.
+    """
+    code: set[int] = set()
+    start, opening = 0, ""
+    for index, line in enumerate(lines):
+        fence = _FENCE.match(line)
+        if fence is None:
+            continue
+        marks, info = fence.groups()
+        if not opening:
+            start, opening = index, marks
+        elif marks.startswith(opening) and not info:
+            code.update(range(start, index + 1))
+            opening = ""
+    return code
 
 
 def _heading_at(lines: list[str], index: int) -> _Heading | None:
