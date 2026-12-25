@@ -118,9 +118,9 @@ is present.
   workers run `execute` only and build file paths themselves. Checked by
   `test_a_worker_runs_no_other_function_named_in_redis` and
   `test_a_job_cannot_point_a_worker_at_another_file`.
-- RQ can drop a job when a process or Redis stops between two of its writes.
-  `_reconcile` in `jobs/redis_queue.py` finds such jobs, so keep every accepted
-  job in its open-jobs set. Checked by
+- RQ can drop a job when a process or Redis stops between two of its writes
+  (INC-006). `_reconcile` in `jobs/redis_queue.py` finds such jobs, so keep
+  every accepted job in its open-jobs set. Checked by
   `test_a_job_that_rq_no_longer_holds_is_restarted`.
 - The crash test passed with no kills and with leaked files. A test that causes
   faults must fail when too few happened. Checked by `--min-kills` in
