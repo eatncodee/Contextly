@@ -46,10 +46,10 @@ def test_an_unreachable_database_answers_503(client, monkeypatch):
     store = client.app.state.rag.store
     _drop_connections(store)
 
-    def refuse():
+    def refuse(dsn):
         raise TransientError("down")
 
-    monkeypatch.setattr(store, "_dial", refuse)
+    monkeypatch.setattr("contextly.indexing.pgvector._dial", refuse)
     for reply in (
         client.post("/query", json={"question": "refunds"}),
         client.post("/ingest", files={"file": ("a.md", b"# A")}),

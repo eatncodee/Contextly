@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import threading
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -26,6 +27,38 @@ from contextly.indexing.base import IndexMismatch, SourceForbidden, SourceState,
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
 from contextly.resilience import TransientError
+
+_OPEN: weakref.WeakSet[PgVectorStore] = weakref.WeakSet()
+_DROP_WAIT = "10s"
+
+
+def _dial(dsn: str) -> psycopg.Connection:
+    try:
+        return psycopg.connect(dsn, connect_timeout=10, autocommit=True)
+    except psycopg.Error as exc:
+        kind = TransientError if isinstance(exc, psycopg.OperationalError) else RuntimeError
+        raise kind(
+            "Could not open the pgvector database. "
+            "Check DATABASE_URL and that Postgres is reachable."
+        ) from None  # psycopg quotes a malformed URL, password included
+
+
+def drop_table(dsn: str, collection: str) -> None:
+    """Remove a collection and every record of it. `reset` keeps it, empty and with its revision."""
+    table = _table_name(collection)
+    # An interrupted write can leave its connection inside a transaction, and the
+    # drop would then wait for this same process forever.
+    for store in list(_OPEN):
+        if (store._dsn, store._table) == (dsn, table):
+            store.close()
+    with _dial(dsn) as conn, conn.transaction():
+        conn.execute(sql.SQL("SET LOCAL lock_timeout = {}").format(_DROP_WAIT))
+        conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+        for records, column in (("contextly_collections", "name"), ("contextly_revisions", "name"), ("contextly_sources", "collection")):
+            if _table_exists(conn, records):
+                conn.execute(
+                    sql.SQL("DELETE FROM {} WHERE {} = %s").format(sql.Identifier(records), sql.Identifier(column)), (table,)
+                )
 
 
 class PgVectorStore:
@@ -47,21 +80,16 @@ class PgVectorStore:
         self._write_lock = threading.RLock()
         self._iterative_scan = False
         self._connect()
+        _OPEN.add(self)
         self._open_collection()
 
     def _connect(self) -> None:
-        self._conn = self._dial()
-        self._write_conn = self._dial()
+        self._conn = _dial(self._dsn)
+        self._write_conn = _dial(self._dsn)
 
-    def _dial(self) -> psycopg.Connection:
-        try:
-            return psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
-        except psycopg.Error as exc:
-            kind = TransientError if isinstance(exc, psycopg.OperationalError) else RuntimeError
-            raise kind(
-                "Could not open the pgvector database. "
-                "Check DATABASE_URL and that Postgres is reachable."
-            ) from None  # psycopg quotes a malformed URL, password included
+    def close(self) -> None:
+        self._conn.close()
+        self._write_conn.close()
 
     @contextmanager
     def _reading(self) -> Iterator[psycopg.Connection]:
@@ -86,7 +114,7 @@ class PgVectorStore:
         except psycopg.OperationalError:
             conn.close()
         if conn.closed:
-            conn = self._dial()
+            conn = _dial(self._dsn)
             register_vector(conn)
         return conn
 
@@ -472,8 +500,7 @@ class PgVectorStore:
                 cursor.execute("DELETE FROM contextly_collections WHERE name = %s", (self._table,))
                 cursor.execute("DELETE FROM contextly_sources WHERE collection = %s", (self._table,))
                 self._bump(cursor)
-            self._conn.close()
-            self._write_conn.close()
+            self.close()
             self._connect()
             self._open_collection()
         return Path(f"pgvector:{self.settings.collection_name}")
@@ -557,15 +584,8 @@ def _index_name(table: str) -> str:
 
 
 def _table_exists(conn, table: str) -> bool:
-    row = conn.execute(
-        """
-        SELECT 1
-        FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name = %s
-        """,
-        (table,),
-    ).fetchone()
-    return row is not None
+    row = conn.execute("SELECT to_regclass(quote_ident(%s)) IS NOT NULL", (table,)).fetchone()
+    return bool(row and row[0])
 
 
 def _metadata(value: object) -> dict:

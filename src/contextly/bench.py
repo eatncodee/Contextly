@@ -25,7 +25,7 @@ from contextly.evaluation.golden import GoldenItem
 from contextly.generation.generator import declines
 from contextly.indexing.filters import MetadataFilter
 from contextly.logs import get_logger
-from contextly.sandbox import DEFAULT_ROOT, Sandbox, sandbox
+from contextly.sandbox import DEFAULT_ROOT, sandbox
 
 logger = get_logger(__name__)
 
@@ -123,11 +123,9 @@ def _run_group(
     progress: Callable[[str], None] | None,
     on_run: Callable[[ProfileRun], None] | None = None,
 ) -> list[ProfileRun]:
-    holder: dict[str, ProductionRAG] = {}
     runs: list[ProfileRun] = []
-    with sandbox(ttl_seconds, sandbox_root, on_close=lambda box: _drop(holder, box)) as box:
+    with sandbox(ttl_seconds, sandbox_root) as box:
         writer = ProductionRAG(box.settings(members[0]))
-        holder["rag"] = writer
         started = time.perf_counter()
         report = writer.ingest(corpus).whole()
         ingest_seconds = time.perf_counter() - started
@@ -267,12 +265,6 @@ def _hit_record(chunk: RetrievedChunk) -> dict[str, object]:
 def _mean(values) -> float:
     data = list(values)
     return sum(data) / len(data) if data else 0.0
-
-
-def _drop(holder: dict[str, ProductionRAG], box: Sandbox) -> None:
-    rag = holder.get("rag")
-    if rag is not None and rag.settings.resolved_vector_store() == "pgvector":
-        rag.reset()
 
 
 def _commit() -> str:

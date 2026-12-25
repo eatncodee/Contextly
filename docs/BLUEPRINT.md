@@ -291,8 +291,12 @@ table. `section_titles` stays a JSON array so a section filter is list
 membership (`@>`), applied in the same SQL statement as the neighbor probe.
 A collection still records `embedding_provider` and `embedding_dim`.
 `IndexMismatch` is raised for either store when those differ. `compare`
-writes a temporary collection name and drops it, including on pgvector, so
-a metric run does not replace the caller's documents.
+writes a temporary collection name, so a metric run does not replace the
+caller's documents. On pgvector, every evaluation drops its temporary table and
+all records of it when it ends, also after an error. If the drop fails, or waits
+10 seconds for another session, it logs `sandbox.drop_failed` and the run keeps
+its result. A failed drop or a killed process leaves a `ctx_sbx_*` or
+`ctx_compare_*` table, which must be dropped by hand.
 
 ### Replacing a source
 
@@ -671,6 +675,7 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 | `job.queued`, `job.succeeded`, `job.attempt_failed`, `job.failed`, `job.dropped` | Each upload, with `job_id` and the `request_id` that sent it |
 | `ingest.finished`, `ingest.failed` | Each file, with load, chunk, embed, and write time |
 | `query.finished` | Each query, with stage times, guard outcome, and top score |
+| `sandbox.drop_failed` | An evaluation could not drop its Postgres table |
 | `answer.degraded`, `answer.model_failed`, `llm.retry` | The model path retried or fell back |
 | `breaker.opened`, `breaker.half_open`, `breaker.closed` | Circuit changes |
 | `agent.finished`, `agent.tool_failed`, `agent.planner_failed` | Agent runs |
