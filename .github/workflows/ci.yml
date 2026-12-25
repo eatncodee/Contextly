@@ -105,6 +105,12 @@ jobs:
           path: .contextly/embeddings.db
           key: embeddings-${{ hashFiles('evals/k8s/corpus/**', 'src/contextly/ingestion/**', 'profiles/ci.toml') }}
           restore-keys: embeddings-
+      - name: Cache rerank scores
+        uses: actions/cache@v4
+        with:
+          path: .contextly/rerank.db
+          key: rerank-${{ hashFiles('evals/k8s/**', 'src/contextly/**', 'profiles/ci.toml', 'uv.lock') }}
+          restore-keys: rerank-
       - name: Golden-set quality gate
         run: uv run --no-sync contextly gate --profile-file profiles/ci.toml --report gate.md
       - name: Publish gate report

@@ -69,6 +69,7 @@ class Settings:
     rewrite_prompt: str = "rewrite@v1"
     rrf_k: int = 60
     embedding_cache_path: Path | None = None
+    rerank_cache_path: Path | None = None  # `gate` only: cached scores would make `bench` latencies wrong
     agent_planner: str = "auto"
     agent_max_steps: int = 4
     agent_memory_path: Path = Path(".contextly/agent.db")
@@ -181,7 +182,7 @@ class Settings:
             raise ValueError(f"Profile {path} sets unknown settings: {', '.join(unknown)}")
         coerced: dict[str, Any] = {}
         for key, value in overrides.items():
-            if key in {"chroma_path", "query_log_path", "model_cache_dir", "api_keys_file", "agent_memory_path", "embedding_cache_path", "upload_dir"} and value is not None:
+            if key in {"chroma_path", "query_log_path", "model_cache_dir", "api_keys_file", "agent_memory_path", "embedding_cache_path", "rerank_cache_path", "upload_dir"} and value is not None:
                 value = Path(value)
             coerced[key] = value
         return replace(self, **coerced)
