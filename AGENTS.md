@@ -105,6 +105,11 @@ is present.
 - A cleanup deleted every old folder in a configurable directory. Delete only
   what the code itself created, matched by name and content. Checked by
   `tests/jobs/test_uploads.py`.
+- Uploads over 5,461 chunks failed on Chroma, and an index over 32,766 chunks
+  could not be listed (INC-007). Small fixtures hid both. In `chroma.py`, read
+  rows through `_get` and write through `upsert`, which work in batches and stay
+  consistent. Checked by `test_no_operation_exceeds_what_chroma_takes_at_once`
+  and `test_a_read_during_a_replace_never_misses_the_document`.
 - A store kept one Postgres connection forever, so one restart broke every
   later request. In `pgvector.py`, use `_reading()` and `_writing()`, which
   reconnect. Checked by `tests/indexing/test_pgvector_reconnect.py`.
@@ -139,7 +144,3 @@ is present.
   `scripts/crash_test.py`.
 - A script committed a merge with conflict markers in it. Checked by the "No
   conflict markers" step in CI.
-- Uploads over 5,461 chunks failed on Chroma, and an index over 32,766 chunks
-  could not be listed (INC-007). Small fixtures hid both. Read rows through
-  `_get` and write through `upsert` in `chroma.py`, which work in batches.
-  Checked by `test_no_operation_exceeds_what_chroma_takes_at_once`.

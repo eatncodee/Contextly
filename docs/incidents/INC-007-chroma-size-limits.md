@@ -24,15 +24,18 @@ tests used a handful of chunks, so they never came near either limit.
 ## Fix
 
 - Writes go in batches of the size that Chroma reports.
-- Reads fetch the ids first, which has no such limit, and then the rows in
-  batches.
-- Several batches can fail half way. The chunks that the failed write added are
-  then removed, so the earlier document stays as it was.
+- Reads over that size fetch the ids first, which has no such limit, and then
+  the rows in batches, holding the write lock. Smaller reads stay one call.
+- Several batches can fail half way. The rows that the write is about to change
+  are saved first and put back, and the chunks it added are removed. On a full
+  disk Chroma cannot delete either: the old text stays, with part of the new
+  document beside it, until the source is uploaded again.
 
 ## Guard
 
 `tests/indexing/test_source_versions.py` stores a document one chunk over the
-real limit, stops a write half way, and checks that no read or write of the
+real limit, compares every row after a write that failed at each batch, replaces
+a document in the middle of a read, and checks that no read or write of the
 store asks for more than one batch.
 
 ## Lessons
@@ -40,3 +43,6 @@ store asks for more than one batch.
 - Test the largest input that the API accepts, against a running server.
 - The first fix only covered the write. Reading the document back afterwards
   showed the second limit.
+- One call was also what kept a read consistent. Independent review found that
+  reading in batches missed a document that was being replaced. When one step
+  becomes several, ask what can happen between them.

@@ -193,6 +193,8 @@ def test_a_document_larger_than_one_chroma_write_is_stored_whole(store):
     chunks, embeddings = _chunks("big", count=limit + 1)
     assert store.replace_source("a.md", "acme", chunks, embeddings, version=store.next_version()) == "indexed"
     assert {chunk.id for chunk in store.scan()} == {chunk.id for chunk in chunks}
+    last = next(hit for hit in store.search(chunks[-1].text, candidate_k=50) if hit.id == chunks[-1].id)
+    assert last.score == pytest.approx(1.0, abs=1e-3), "each chunk must keep its own vector"
 
 
 def test_no_operation_exceeds_what_chroma_takes_at_once(tmp_path, monkeypatch):
@@ -221,34 +223,91 @@ def test_no_operation_exceeds_what_chroma_takes_at_once(tmp_path, monkeypatch):
     assert store.delete_source("a.md", tenant="acme") == 5
 
 
-def test_a_write_that_fails_part_way_leaves_only_the_old_document(tmp_path, monkeypatch):
-    store = open_store(_settings("chroma", tmp_path, "partial"), HashEmbedder())
-    old, old_embeddings = _chunks("old", count=3)
-    new, new_embeddings = _chunks("new", count=5)
-    shared, shared_embedding = old[0], old_embeddings[0]
-    store.replace_source("a.md", "acme", old, old_embeddings, version=store.next_version(), fingerprint="f1")
-    monkeypatch.setattr(store.client, "get_max_batch_size", lambda: 2)
-    collection = type(store.collection)
-    write, calls, seen = collection.upsert, [], []
+def _everything(store) -> dict[str, tuple]:
+    rows = store.collection.get(include=["documents", "metadatas", "embeddings"])
+    vectors = [[round(float(value), 6) for value in vector] for vector in rows["embeddings"]]
+    return {key: row for key, *row in zip(rows["ids"], rows["documents"], rows["metadatas"], vectors, strict=True)}
 
-    def fail_on_the_third(self, **batch):
+
+def _index_then_fail(store, monkeypatch, failing_write: int):
+    """Index a document, then replace it with one that shares two chunks and fails at one write."""
+    old, old_embeddings = _chunks("old", count=4, tenant="public")
+    del old[3].metadata["tenant_id"]  # stored before tenants existed
+    store.upsert(old[3:], old_embeddings[3:])
+    store.replace_source("a.md", "public", old[:3], old_embeddings[:3], version=store.next_version(), fingerprint="f1")
+    before, revision = _everything(store), store.revision()
+
+    added, added_embeddings = _chunks("new", count=3, tenant="public")
+    shared = [replace(chunk, metadata={**chunk.metadata, "tenant_id": "public", "acl": ["hr"], "parent_text": "secret"}) for chunk in old[2:]]
+    chunks = [added[0], shared[0], added[1], shared[1], added[2]]
+    embeddings = [added_embeddings[0], old_embeddings[0], added_embeddings[1], old_embeddings[0], added_embeddings[2]]
+    monkeypatch.setattr(store.client, "get_max_batch_size", lambda: 2)
+    collection, calls = type(store.collection), []
+    write = collection.upsert
+
+    def fail_once(self, **batch):
         calls.append(batch["ids"])
-        if len(calls) == 3:
-            seen.append((store.revision(), store.count()))
+        if len(calls) == failing_write:
             raise OSError("disk full")
         write(self, **batch)
 
-    monkeypatch.setattr(collection, "upsert", fail_on_the_third)
+    monkeypatch.setattr(collection, "upsert", fail_once)
     with pytest.raises(OSError, match="disk full"):
-        store.replace_source(
-            "a.md", "acme", [shared, *new], [shared_embedding, *new_embeddings], version=store.next_version(), fingerprint="f2"
-        )
-    assert [len(ids) for ids in calls] == [2, 2, 2]
-    (revision, count), = seen
-    assert count == 6, "the test must fail after part of the new document was written"
-    assert {chunk.id for chunk in store.scan()} == {chunk.id for chunk in old}
+        store.replace_source("a.md", "public", chunks, embeddings, version=store.next_version(), fingerprint="f2")
+    assert len(calls) >= failing_write
     assert store.revision() > revision, "a search index cached during the write must be rebuilt"
-    assert not store.confirm_source("a.md", "acme", store.next_version(), "f1")
+    assert not store.confirm_source("a.md", "public", store.next_version(), "f1")
+    return before
+
+
+@pytest.mark.parametrize("failing_write", [1, 2, 3])
+def test_a_failed_write_leaves_the_old_document_exactly_as_it_was(tmp_path, monkeypatch, failing_write):
+    store = open_store(_settings("chroma", tmp_path, "partial"), HashEmbedder())
+    before = _index_then_fail(store, monkeypatch, failing_write)
+    assert _everything(store) == before
+
+
+def test_a_failed_write_that_cannot_be_undone_keeps_the_old_text_and_the_first_error(tmp_path, monkeypatch):
+    store = open_store(_settings("chroma", tmp_path, "stuck"), HashEmbedder())
+
+    def fail(self, ids):
+        raise RuntimeError("cannot delete either")
+
+    monkeypatch.setattr(type(store.collection), "delete", fail)
+    before = _index_then_fail(store, monkeypatch, failing_write=3)
+    after = _everything(store)
+    assert len(after) > len(before)
+    assert {key: after[key] for key in before} == before
+
+
+@pytest.mark.parametrize("limit", [2, 5461])
+@pytest.mark.parametrize("after_read", [1, 2, 3])
+def test_a_read_during_a_replace_never_misses_the_document(tmp_path, monkeypatch, limit, after_read):
+    store = open_store(_settings("chroma", tmp_path, "reads"), HashEmbedder())
+    store.replace_source("a.md", "acme", *_chunks("old", count=5), version=store.next_version())
+    monkeypatch.setattr(store.client, "get_max_batch_size", lambda: limit)
+    collection, reader, reads = type(store.collection), threading.get_ident(), []
+    get = collection.get
+    replacing = threading.Thread(
+        target=lambda: store.replace_source("a.md", "acme", *_chunks("new", count=5), version=store.next_version())
+    )
+
+    def get_then_replace(self, *args, **options):
+        rows = get(self, *args, **options)
+        if threading.get_ident() == reader:
+            reads.append(1)
+            if len(reads) == after_read:
+                replacing.start()
+                replacing.join(timeout=1)  # goes on waiting when the read holds the lock
+        return rows
+
+    monkeypatch.setattr(collection, "get", get_then_replace)
+    found = store.scan()
+    assert len(found) == 5
+    assert len({chunk.text.split()[0] for chunk in found}) == 1
+    if replacing.ident:
+        replacing.join(timeout=30)
+        assert not replacing.is_alive()
 
 
 def test_a_delete_without_a_name_deletes_nothing(store):

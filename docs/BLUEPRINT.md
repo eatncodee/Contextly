@@ -302,8 +302,11 @@ It adds the new chunks before removing the old ones, so a crash in between
 leaves both versions searchable, the old one under its old ACL, until the
 source is ingested again. It also limits the size of one write (5,461 chunks
 with the usual SQLite), so a larger document goes in as several. Searches can
-see part of it meanwhile. If a write fails, the chunks it added are removed; a
-chunk that both versions share keeps its text but may have the new ACL.
+see part of it meanwhile. If a write fails, the old document is put back as it
+was. A full disk can stop that too: the old text then stays searchable, with
+part of the new document beside it, until the source is uploaded again. Reading
+more chunks than one write holds, as keyword search does, waits for a running
+write.
 
 `next_version()` orders writes by when they were accepted, not by when they
 finish. The store remembers the version and content fingerprint of each source
@@ -673,6 +676,7 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 | `answer.degraded`, `answer.model_failed`, `llm.retry` | The model path retried or fell back |
 | `breaker.opened`, `breaker.half_open`, `breaker.closed` | Circuit changes |
 | `agent.finished`, `agent.tool_failed`, `agent.planner_failed` | Agent runs |
+| `index.undo_failed` | A failed write on Chroma could not be undone, so part of it stays in the index |
 | `app.ready`, `index.reset`, `source.deleted`, `sandbox.expired`, `auth.disabled` | Lifecycle |
 
 Logs never hold questions, answers, document text, filenames, API keys, or

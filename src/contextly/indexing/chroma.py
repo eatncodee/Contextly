@@ -7,7 +7,7 @@ import itertools
 import os
 import shutil
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,9 @@ from contextly.domain import Chunk, RetrievedChunk
 from contextly.indexing.base import IndexMismatch, SourceForbidden, SourceState, WriteOutcome
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
+from contextly.logs import get_logger
+
+logger = get_logger(__name__)
 
 # Chroma has no transactions, so every write in this process takes one lock.
 # Several processes writing one Chroma directory is not supported; use pgvector.
@@ -145,13 +148,22 @@ class ChromaStore:
 
     def _get(self, where: dict[str, Any] | None, include: list[str]) -> dict[str, list[Any]]:
         """`collection.get` for any number of chunks. One call fails above 32,766 of them."""
-        rows: dict[str, list[Any]] = {"ids": [], **{name: [] for name in include}}
-        ids = self.collection.get(where=where, include=[])["ids"]
+        size = self.client.get_max_batch_size()
+        if len(self.collection.get(where=where, include=[])["ids"]) <= size:
+            rows = self.collection.get(where=where, include=include, limit=size + 1)
+            if len(rows["ids"]) <= size:
+                return {name: rows[name] for name in ("ids", *include)}
+        # Several calls: a document replaced between two of them would be missing.
+        with _WRITES:
+            return self._get_ids(self.collection.get(where=where, include=[])["ids"], include)
+
+    def _get_ids(self, ids: list[str], include: list[str]) -> dict[str, list[Any]]:
+        rows: dict[str, list[Any]] = {name: [] for name in ("ids", *include)}
         size = self.client.get_max_batch_size()
         for start in range(0, len(ids), size):
             found = self.collection.get(ids=ids[start : start + size], include=include)
             for name, values in rows.items():
-                values.extend(found[name] or [])
+                values.extend(found[name])
         return rows
 
     def list_sources(
@@ -188,17 +200,43 @@ class ChromaStore:
             raise ValueError("chunks and embeddings must be the same length")
         if not chunks:
             return
+        rows: dict[str, list[Any]] = {
+            "ids": [chunk.id for chunk in chunks],
+            "documents": [chunk.text for chunk in chunks],
+            "metadatas": [chunk.metadata for chunk in chunks],
+            "embeddings": embeddings,
+        }
+        with _WRITES:
+            self._write(rows)
+            self._bump()
+
+    def _write(self, rows: dict[str, list[Any]]) -> None:
         # Chroma refuses a larger write. SQLite's build decides the size.
         size = self.client.get_max_batch_size()
-        for start in range(0, len(chunks), size):
-            batch = chunks[start : start + size]
-            self.collection.upsert(
-                ids=[chunk.id for chunk in batch],
-                documents=[chunk.text for chunk in batch],
-                metadatas=[chunk.metadata for chunk in batch],
-                embeddings=embeddings[start : start + size],
-            )
-        self._bump()
+        for start in range(0, len(rows["ids"]), size):
+            self.collection.upsert(**{name: values[start : start + size] for name, values in rows.items()})
+
+    def _undo(self, chunks: list[Chunk], before: dict[str, list[Any]]) -> None:
+        """Put back what a failed write changed. `before` holds the rows that had the same ids.
+
+        Best effort: a full disk can stop this too. The old document is then
+        still there, with part of the new one beside it.
+        """
+        kept = set(before["ids"])
+        added = [chunk.id for chunk in chunks if chunk.id not in kept]
+        new_keys = {chunk.id: dict.fromkeys(chunk.metadata) for chunk in chunks}
+        # Chroma merges metadata into a row it has, and removes a key set to None.
+        metadatas = [new_keys[key] | meta for key, meta in zip(before["ids"], before["metadatas"], strict=True)]
+        steps: tuple[Callable[[], object], ...] = (
+            lambda: self.collection.delete(ids=added) if added else None,
+            lambda: self._write({**before, "metadatas": metadatas}),
+            self._bump,
+        )
+        for step in steps:
+            try:
+                step()
+            except Exception as exc:
+                logger.exception("index.undo_failed", error_type=type(exc).__name__)
 
     def delete_source(
         self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
@@ -272,17 +310,15 @@ class ChromaStore:
             if current is not None:
                 # If a step below fails, the index matches neither fingerprint.
                 self._ledger.sources[(tenant, source)] = SourceState(current.version, "")
+            written = [chunk.id for chunk in chunks]
+            before = self._get_ids(written, ["documents", "metadatas", "embeddings"])
             # New chunks first: a crash in between leaves the document searchable.
-            written = {chunk.id for chunk in chunks}
             try:
                 self.upsert(chunks, embeddings)
             except BaseException:
-                added = sorted(written - existing)
-                if added:
-                    self.collection.delete(ids=added)
-                    self._bump()
+                self._undo(chunks, before)
                 raise
-            stale = existing - written
+            stale = existing.difference(written)
             if stale:
                 self.collection.delete(ids=sorted(stale))
                 self._bump()
