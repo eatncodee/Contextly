@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from contextly.config import Settings
+from contextly.resilience import TransientError
 from contextly.sandbox import sandbox, sweep
 
 
@@ -21,11 +22,12 @@ def test_sandbox_is_removed_on_exit_and_on_error(tmp_path: Path):
     assert not failing.path.exists()
 
 
-def test_on_close_runs_before_removal(tmp_path: Path):
-    seen: list[bool] = []
-    with sandbox(root=tmp_path, on_close=lambda box: seen.append(box.path.exists())):
-        pass
-    assert seen == [True]
+def test_the_directory_is_removed_when_the_database_cannot_be_reached(tmp_path: Path):
+    base = Settings(vector_store="pgvector", database_url="postgresql://user:secret@127.0.0.1:1/none")
+    with pytest.raises(TransientError), sandbox(root=tmp_path) as box:
+        box.settings(base)
+    assert not box.path.exists()
+    assert "secret" not in repr(box)
 
 
 def test_sweep_removes_only_expired_sandboxes(tmp_path: Path):

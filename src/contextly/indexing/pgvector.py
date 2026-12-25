@@ -28,6 +28,29 @@ from contextly.indexing.filters import MetadataFilter
 from contextly.resilience import TransientError
 
 
+def _dial(dsn: str) -> psycopg.Connection:
+    try:
+        return psycopg.connect(dsn, connect_timeout=10, autocommit=True)
+    except psycopg.Error as exc:
+        kind = TransientError if isinstance(exc, psycopg.OperationalError) else RuntimeError
+        raise kind(
+            "Could not open the pgvector database. "
+            "Check DATABASE_URL and that Postgres is reachable."
+        ) from None  # psycopg quotes a malformed URL, password included
+
+
+def drop_table(dsn: str, collection: str) -> None:
+    """Remove a collection and every record of it. `reset` keeps it, empty and with its revision."""
+    table = _table_name(collection)
+    with _dial(dsn) as conn, conn.transaction():
+        conn.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(table)))
+        for records, column in (("contextly_collections", "name"), ("contextly_revisions", "name"), ("contextly_sources", "collection")):
+            if _table_exists(conn, records):
+                conn.execute(
+                    sql.SQL("DELETE FROM {} WHERE {} = %s").format(sql.Identifier(records), sql.Identifier(column)), (table,)
+                )
+
+
 class PgVectorStore:
     def __init__(self, settings: Settings, embedder: Embedder) -> None:
         if not settings.database_url:
@@ -50,18 +73,8 @@ class PgVectorStore:
         self._open_collection()
 
     def _connect(self) -> None:
-        self._conn = self._dial()
-        self._write_conn = self._dial()
-
-    def _dial(self) -> psycopg.Connection:
-        try:
-            return psycopg.connect(self._dsn, connect_timeout=10, autocommit=True)
-        except psycopg.Error as exc:
-            kind = TransientError if isinstance(exc, psycopg.OperationalError) else RuntimeError
-            raise kind(
-                "Could not open the pgvector database. "
-                "Check DATABASE_URL and that Postgres is reachable."
-            ) from None  # psycopg quotes a malformed URL, password included
+        self._conn = _dial(self._dsn)
+        self._write_conn = _dial(self._dsn)
 
     @contextmanager
     def _reading(self) -> Iterator[psycopg.Connection]:
@@ -86,7 +99,7 @@ class PgVectorStore:
         except psycopg.OperationalError:
             conn.close()
         if conn.closed:
-            conn = self._dial()
+            conn = _dial(self._dsn)
             register_vector(conn)
         return conn
 

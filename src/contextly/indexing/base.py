@@ -127,3 +127,11 @@ def open_store(settings: Settings, embedder: Embedder) -> VectorIndex:
     from contextly.indexing.chroma import ChromaStore
 
     return ChromaStore(settings, embedder)
+
+
+def drop_temporary_collection(settings: Settings) -> None:
+    """Remove a collection made for one run. On Chroma it is a directory, which its owner deletes."""
+    if settings.resolved_vector_store() == "pgvector" and settings.database_url:
+        from contextly.indexing.pgvector import drop_table
+
+        drop_table(settings.database_url, settings.collection_name)

@@ -291,8 +291,10 @@ table. `section_titles` stays a JSON array so a section filter is list
 membership (`@>`), applied in the same SQL statement as the neighbor probe.
 A collection still records `embedding_provider` and `embedding_dim`.
 `IndexMismatch` is raised for either store when those differ. `compare`
-writes a temporary collection name and drops it, including on pgvector, so
-a metric run does not replace the caller's documents.
+writes a temporary collection name, so a metric run does not replace the
+caller's documents. On pgvector, every evaluation drops its temporary table and
+all records of it when it ends, also after an error. A killed process leaves
+its `ctx_sbx_*` or `ctx_compare_*` table, which must be dropped by hand.
 
 ### Replacing a source
 
