@@ -133,7 +133,8 @@ place, so logged answers stay traceable.
 ### Loading
 
 - PDF: one page of text per page, via `pypdf`.
-- DOCX: paragraph text as a single page.
+- DOCX: paragraphs and tables, in document order, as a single page. A table row
+  becomes `| cell | cell |`. Headers, footers, and text boxes are not read.
 - TXT and Markdown: decode UTF-8. Markdown structure is recovered by the
   chunker, not by the loader.
 
@@ -236,7 +237,8 @@ Chroma metadata values are scalars, plus one list (`section_titles`) so a sectio
 Re-ingest embeds the new chunks first, then swaps them in as one step (see
 "Replacing a source"). A failure at any point leaves the previous version
 searchable, and is listed in `IngestReport.failed` while the rest of the batch
-continues. Chunk ids for a
+continues. A file with no text, such as a scanned PDF or a heading alone, is a
+failure too (`no_text` for an upload), so it cannot erase a document. Chunk ids for a
 tenant other than `public` are prefixed with the tenant, so two tenants can
 ingest the same file name without overwriting each other.
 

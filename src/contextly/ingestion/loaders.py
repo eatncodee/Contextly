@@ -27,6 +27,10 @@ class UnreadableFile(ValueError):
     """The bytes are not a valid file of their type. Trying again cannot help."""
 
 
+class NoText(ValueError):
+    """The file is valid, but holds nothing to index."""
+
+
 class InvalidFilename(ValueError):
     pass
 

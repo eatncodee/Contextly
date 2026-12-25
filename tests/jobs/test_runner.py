@@ -1,10 +1,13 @@
 """One job: what it writes, what it skips, and which failures are worth retrying."""
 
+import io
 from dataclasses import fields, replace
 from pathlib import Path
 
 import psycopg
 import pytest
+from docx import Document
+from pypdf import PdfWriter
 
 from contextly.app import ProductionRAG
 from contextly.config import Settings
@@ -110,6 +113,34 @@ def test_a_damaged_file_fails_for_good_and_keeps_the_old_version(rag, tmp_path, 
     with pytest.raises(JobFailed) as failed:
         rag.run_job(job)
     assert failed.value.code == code
+
+
+def _without_text(kind: str) -> bytes:
+    content = io.BytesIO()
+    if kind == "pdf":
+        writer = PdfWriter()
+        writer.add_blank_page(300, 300)
+        writer.write(content)
+    else:
+        Document().save(content)
+    return content.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("a.md", b""), ("a.txt", b" \n\t\n"), ("a.md", b"# Only a heading\n"),
+        ("a.pdf", _without_text("pdf")), ("a.docx", _without_text("docx")),
+    ],
+    ids=["empty", "blank", "heading", "pdf", "docx"],
+)
+def test_a_file_without_text_fails_and_does_not_erase_the_document(rag, tmp_path, name, content):
+    rag.run_job(_job(rag, tmp_path, b"# A\n\nfirst", name=name if name.endswith((".md", ".txt")) else "kept.md"))
+    before = _texts(rag)
+    with pytest.raises(JobFailed) as failed:
+        rag.run_job(_job(rag, tmp_path, content, name=name))
+    assert failed.value.code == "no_text"
+    assert _texts(rag) == before != ""
 
 
 @pytest.mark.parametrize("error", [TransientError("x"), psycopg.OperationalError("x"), ConnectionResetError(), TimeoutError()])
