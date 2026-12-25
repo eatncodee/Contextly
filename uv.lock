@@ -617,7 +617,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.32" },
     { name = "ragas", marker = "extra == 'monitoring'", specifier = ">=0.4.4,<0.5" },
     { name = "ragas", marker = "extra == 'ragas'", specifier = ">=0.4.4,<0.5" },
-    { name = "rq", marker = "extra == 'queue'", specifier = ">=3.1.0" },
+    { name = "rq", marker = "extra == 'queue'", specifier = ">=3.1.0,<3.2" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
 provides-extras = ["ragas", "observability", "monitoring", "local", "agent", "queue"]
