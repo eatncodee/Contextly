@@ -156,8 +156,8 @@ def test_a_child_killed_before_or_after_writing_is_retried(harness):
             PgVectorStore._insert = lambda self, *a, real=PgVectorStore._insert: os.kill(os.getpid(), signal.SIGKILL) if once() else real(self, *a)
         """,
         "after.md": """
-            discard = redis_queue.run_job.__globals__["discard"]
-            redis_queue.run_job.__globals__["discard"] = lambda job: (discard(job), once() and os.kill(os.getpid(), signal.SIGKILL))
+            run_job = redis_queue.run_job
+            redis_queue.run_job = lambda *a: (run_job(*a), once() and os.kill(os.getpid(), signal.SIGKILL))[0]
         """,
     }.items():
         (harness.dir / "flag").unlink(missing_ok=True)
@@ -309,6 +309,72 @@ def test_a_job_that_rq_no_longer_holds_is_restarted(harness, status):
     job = harness.wait(accepted, "succeeded", "failed")
     assert (job["status"], job["attempts"], job["outcome"]) == ("succeeded", 2, "indexed")
     assert queue.connection.llen(queue.intermediate_queue_key) == 0
+
+
+def test_several_workers_restart_a_lost_job_once(harness):
+    """With one retry left, a second restart saw none left and failed a job that was already waiting again."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = [harness.module._build_worker(harness.settings) for _ in range(4)]
+    job_id = harness.upload().json()["job_id"]
+    queue = harness.rag.jobs._queue
+    for _ in range(100):
+        queue.connection.delete(queue.key)
+        queue.connection.hset(f"contextly:stranded-jobs:{harness.name}", job_id, time.time() - 60)
+        queue.connection.hset(f"rq:job:{job_id}", mapping={"status": "started", "retries_left": 1})
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda worker: harness.module._reconcile(worker, worker.queues[0], harness.settings.upload_dir), workers))
+        assert queue.job_ids == [job_id]
+        assert queue.connection.hget(f"rq:job:{job_id}", "status") == b"queued"
+
+
+def test_an_ended_job_that_is_delivered_again_does_not_run(harness):
+    """A worker frozen while waiting, or an upload whose confirmation was lost, delivers a job twice."""
+    accepted = harness.upload()
+    harness.run()
+    queue, job_id, before = harness.rag.jobs._queue, accepted.json()["job_id"], harness.job(accepted)
+    queue.connection.rpush(queue.key, job_id)
+    log = harness.run()
+    assert queue.count == 0 and queue.connection.llen(queue.intermediate_queue_key) == 0
+    assert harness.job(accepted) == before and "job.started" not in log
+
+
+def test_a_job_that_finishes_after_being_given_up_on_does_not_run_again(harness):
+    accepted = harness.upload()
+    queue, job_id = harness.rag.jobs._queue, accepted.json()["job_id"]
+    patch = """
+    from contextly.indexing.embeddings import HashEmbedder
+    embed = HashEmbedder.embed_documents
+    HashEmbedder.embed_documents = lambda self, texts: (flag.touch(), time.sleep(2), embed(self, texts))[2]
+    """.replace("\n    ", "\n")
+    worker = harness.worker(FAST + patch, burst=False)
+    deadline = time.monotonic() + 30
+    while not (harness.dir / "flag").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    queue.connection.zadd(queue.scheduled_job_registry.key, {job_id: time.time() + 4})  # another worker's retry
+    before = harness.wait(accepted, "succeeded", "failed")
+    time.sleep(5)
+    worker.terminate()
+    _, log = worker.communicate(timeout=20)
+    assert log.count('"job.started"') == 1 and harness.job(accepted) == before
+
+
+def test_a_permanent_error_keeps_its_reason_if_the_child_dies_before_reporting_it(harness):
+    accepted = harness.upload(b"%PDF-1.4 broken", "b.pdf")
+    patch = """
+    run_job = redis_queue.run_job
+    def report(*args):
+        try:
+            return run_job(*args)
+        except Exception:
+            if once():
+                os.kill(os.getpid(), signal.SIGKILL)
+            raise
+    redis_queue.run_job = report
+    """.replace("\n    ", "\n")
+    harness.worker(FAST + patch, burst=False)
+    job = harness.wait(accepted, "succeeded", "failed")
+    assert (job["attempts"], job["error"]["code"]) == (2, "unreadable_file")
 
 
 def test_a_finished_job_left_in_a_list_is_not_run_or_failed_again(harness):
