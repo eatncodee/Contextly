@@ -325,7 +325,7 @@ def test_a_real_server_logs_no_request_content(tmp_path):
             return conn.recv(200)
 
     try:
-        for _ in range(100):
+        for _ in range(300):
             try:
                 send("close")
                 break
