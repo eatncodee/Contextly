@@ -300,7 +300,15 @@ version. Writes use their own connection, so waiting for that lock does not
 hold up searches. Chroma has no transactions and supports one writing process.
 It adds the new chunks before removing the old ones, so a crash in between
 leaves both versions searchable, the old one under its old ACL, until the
-source is ingested again.
+source is ingested again. It also limits the size of one write (5,461 chunks
+with the usual SQLite), so a larger document goes in as several. Searches can
+see part of it meanwhile. If a write fails, the old document is put back as it
+was. If only removing the old chunks fails, both versions stay. A full disk can
+stop the undo too. Part of the new document then stays beside the old one, and
+chunks that both share may get the new ACL, sometimes only after a later write,
+so some readers can lose them. Somebody who can read both versions has to upload
+the document again. Listing documents or keyword search over more than 32,766
+chunks waits for a running write.
 
 `next_version()` orders writes by when they were accepted, not by when they
 finish. The store remembers the version and content fingerprint of each source
@@ -670,6 +678,7 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 | `answer.degraded`, `answer.model_failed`, `llm.retry` | The model path retried or fell back |
 | `breaker.opened`, `breaker.half_open`, `breaker.closed` | Circuit changes |
 | `agent.finished`, `agent.tool_failed`, `agent.planner_failed` | Agent runs |
+| `index.undo_failed` | A failed write on Chroma could not be undone, so part of it stays in the index |
 | `app.ready`, `index.reset`, `source.deleted`, `sandbox.expired`, `auth.disabled` | Lifecycle |
 
 Logs never hold questions, answers, document text, filenames, API keys, or
