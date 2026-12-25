@@ -67,6 +67,7 @@ jobs:
         run: uv run --no-sync pytest -m "not network"
       - name: Postgres and Redis tests
         env:
+          PYTEST_ADDOPTS: "-n 8"  # they mostly wait, so more than the 4 cores helps
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/contextly_test
           REDIS_URL: redis://localhost:6379/0
         run: uv run --no-sync pytest tests/indexing tests/jobs tests/test_rate_limit.py

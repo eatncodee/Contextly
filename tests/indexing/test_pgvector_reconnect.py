@@ -1,6 +1,7 @@
 """A store outlives its Postgres connections."""
 
 import os
+import uuid
 
 import psycopg
 import pytest
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="DATA
 def client(tmp_path):
     settings = Settings(
         embedding_provider="local-hash", vector_store="pgvector", database_url=os.environ["DATABASE_URL"],
-        collection_name="reconnect", generator="extractive", upload_dir=tmp_path / "uploads",
+        collection_name=f"reconnect_{uuid.uuid4().hex[:8]}", generator="extractive", upload_dir=tmp_path / "uploads",
     )
     opened = TestClient(create_app(settings), raise_server_exceptions=False)
     yield opened
