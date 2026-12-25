@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from contextly.config import DEFAULT_GEMINI_MODEL, Settings
 from contextly.registry import Registry
+from contextly.resilience import TransientError
 from contextly.text import tokenize
 
 
@@ -90,11 +91,21 @@ class GeminiEmbedder:
         return self._embed_batch([text])[0]
 
     def _embed_batch(self, texts: list[str]) -> list[list[float]]:
-        result = self._client.models.embed_content(
-            model=self._model,
-            contents=list[Any](texts),
-            config=self._types.EmbedContentConfig(output_dimensionality=self.dim),
-        )
+        import httpx
+        from google.genai import errors
+
+        try:
+            result = self._client.models.embed_content(
+                model=self._model,
+                contents=list[Any](texts),
+                config=self._types.EmbedContentConfig(output_dimensionality=self.dim),
+            )
+        except httpx.TransportError as exc:
+            raise TransientError("embedding service unreachable") from exc
+        except errors.APIError as exc:
+            if exc.code == 429 or exc.code >= 500:
+                raise TransientError(f"embedding service returned {exc.code}") from exc
+            raise
         embeddings = result.embeddings or []
         if len(embeddings) != len(texts):
             raise ValueError(f"Gemini returned {len(embeddings)} embeddings for {len(texts)} texts")

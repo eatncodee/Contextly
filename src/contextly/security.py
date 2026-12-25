@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from contextly.indexing.filters import MetadataFilter
@@ -25,6 +25,8 @@ class Principal:
     groups: tuple[str, ...] = ()
     key_id: str = "anonymous"
     can_write: bool = False
+    # Identifies the key itself. `key_id` is a label from the key file, and two keys can share one.
+    key_digest: str = field(default="", repr=False)
 
 
 ANONYMOUS = Principal()
@@ -41,7 +43,9 @@ class KeyRing:
     """
 
     def __init__(self, entries: dict[str, Principal]) -> None:
-        self._by_digest = {_digest(key): principal for key, principal in entries.items()}
+        self._by_digest = {
+            _digest(key): replace(principal, key_digest=_digest(key)) for key, principal in entries.items()
+        }
 
     @classmethod
     def from_file(cls, path: Path) -> KeyRing:

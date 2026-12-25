@@ -37,6 +37,7 @@ Dependencies point downward. Do not import a layer from a layer below it.
 - `indexing/` has embeddings, metadata filters, the `VectorIndex` port, Chroma, and pgvector.
 - `retrieval/` has the `Retriever` port: dense, bm25, and hybrid RRF.
 - `ingestion/` covers loading and chunking. `ingest_path` is the write path.
+- `jobs/` runs uploads in the background: the `JobQueue` port, the queues, and the one runner they all call. It sits above `ingestion/` and below `app.py`.
 - `generation/` covers query rewrite, rerank, grounded generation, and the query pipeline.
 - `evaluation/` has the evaluators.
 - `resilience.py` (retry, breaker, budget, rate limit), `sandbox.py` (TTL environments), and `security.py` (principals, tenant scoping) are cross-cutting helpers.
@@ -94,3 +95,15 @@ is present.
   the store, never in a Python lock around it, and take a version before
   waiting for any lock. Checked by
   `tests/indexing/test_source_versions.py`.
+- Skipping an unchanged upload needs every setting that affects ingestion in
+  `jobs/runner.py` `INGEST_SETTINGS`, and `INGEST_REVISION` raised when ingest
+  code changes what is stored. `tests/jobs/test_runner.py` fails until a new
+  setting is classified.
+- A cleanup deleted every old folder in a configurable directory. Delete only
+  what the code itself created, matched by name and content. Checked by
+  `tests/jobs/test_uploads.py`.
+- A store kept one Postgres connection forever, so one restart broke every
+  later request. In `pgvector.py`, use `_reading()` and `_writing()`, which
+  reconnect. Checked by `tests/indexing/test_pgvector_reconnect.py`.
+- Two API keys can share a name. Identify a caller by `Principal.key_digest`,
+  never by `key_id`. Checked by `tests/interfaces/test_jobs_api.py`.

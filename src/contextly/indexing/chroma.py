@@ -215,6 +215,27 @@ class ChromaStore:
     def source_state(self, source: str, tenant: str) -> SourceState | None:
         return self._ledger.sources.get((tenant, source))
 
+    def can_replace(self, source: str, tenant: str, groups: tuple[str, ...]) -> bool:
+        owned = MetadataFilter(source=source, tenant=tenant).to_where()
+        visible = MetadataFilter(source=source, tenant=tenant, groups=groups).to_where()
+
+        def all_visible() -> bool:
+            total = len(self.collection.get(where=owned, include=[]).get("ids") or [])
+            return total == len(self.collection.get(where=visible, include=[]).get("ids") or [])
+
+        if all_visible():
+            return True
+        with _WRITES:  # a write between the two reads looks like a hidden chunk
+            return all_visible()
+
+    def confirm_source(self, source: str, tenant: str, version: int, fingerprint: str) -> bool:
+        with _WRITES:
+            current = self._ledger.sources.get((tenant, source))
+            if current is None or current.fingerprint != fingerprint or current.version > version:
+                return False
+            self._ledger.sources[(tenant, source)] = SourceState(version, fingerprint)
+            return True
+
     def replace_source(
         self,
         source: str,
@@ -228,13 +249,14 @@ class ChromaStore:
         with _WRITES:
             owned = MetadataFilter(source=source, tenant=tenant)
             existing = set(self.collection.get(where=owned.to_where(), include=[]).get("ids") or [])
-            if writer_groups is not None and existing:
-                visible = MetadataFilter(source=source, tenant=tenant, groups=writer_groups)
-                if len(existing) > len(self.collection.get(where=visible.to_where(), include=[]).get("ids") or []):
-                    raise SourceForbidden(f"{source} exists with an ACL you cannot read")
+            if writer_groups is not None and not self.can_replace(source, tenant, writer_groups):
+                raise SourceForbidden(f"{source} exists with an ACL you cannot read")
             current = self._ledger.sources.get((tenant, source))
             if current is not None and current.version > version:
                 return "superseded"
+            if current is not None:
+                # If a step below fails, the index matches neither fingerprint.
+                self._ledger.sources[(tenant, source)] = SourceState(current.version, "")
             # New chunks first: a crash in between leaves the document searchable.
             self.upsert(chunks, embeddings)
             stale = existing - {chunk.id for chunk in chunks}

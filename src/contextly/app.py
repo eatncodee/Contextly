@@ -6,6 +6,11 @@ index themselves.
 
 from __future__ import annotations
 
+import contextlib
+import re
+import threading
+import time
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -18,12 +23,14 @@ from contextly.generation.generator import build_generator
 from contextly.generation.pipeline import answer_question
 from contextly.generation.reranker import build_reranker
 from contextly.generation.rewrite import build_rewriter
-from contextly.indexing.base import open_store
+from contextly.indexing.base import SourceForbidden, open_store
 from contextly.indexing.embeddings import build_embedder
 from contextly.indexing.filters import PUBLIC_ACL, MetadataFilter
-from contextly.ingestion.loaders import document_id
+from contextly.ingestion.loaders import check_filename, document_id, file_type_for
 from contextly.ingestion.pipeline import DEFAULT_TENANT, ingest_path
 from contextly.ingestion.strategies import build_chunker
+from contextly.jobs.base import IngestJob, JobQueue, JobResult, JobStatus, build_job_queue
+from contextly.jobs.runner import IndexParts, discard, run_job
 from contextly.logs import get_logger
 from contextly.observability import QueryObserver
 from contextly.retrieval.base import build_retriever
@@ -46,6 +53,8 @@ class ProductionRAG:
         self.observer = QueryObserver(self.settings)
         self.chunker = build_chunker(self.settings.chunker, self.settings, self.embedder)
         self.rewriter = build_rewriter(self.settings)
+        self._jobs: JobQueue | None = None
+        self._jobs_lock = threading.Lock()
         logger.info(
             "app.ready",
             profile=self.settings.profile or "env",
@@ -98,6 +107,75 @@ class ProductionRAG:
             )
         finally:
             self.retriever.invalidate()
+
+    @property
+    def jobs(self) -> JobQueue:
+        """The upload queue, opened on first use so one-shot commands never start it."""
+        with self._jobs_lock:
+            if self._jobs is None:
+                self._jobs = build_job_queue(self.settings, self.run_job)
+                _sweep_uploads(self.settings.upload_dir, self._jobs.orphaned_after_seconds)
+            return self._jobs
+
+    def submit_upload(
+        self,
+        source: str,
+        content: bytes,
+        principal: Principal,
+        acl: Sequence[str] = (PUBLIC_ACL,),
+        writer_groups: tuple[str, ...] | None = None,
+        request_id: str = "",
+    ) -> str:
+        """Store an upload, queue it, and return its job id.
+
+        Anything that can be refused now is refused now. The version taken here
+        is what makes the latest upload win, whatever order the jobs finish in.
+        """
+        check_filename(source)
+        file_type_for(Path(source))
+        if writer_groups is not None and not self.store.can_replace(source, principal.tenant, writer_groups):
+            raise SourceForbidden(f"{source} exists with an ACL you cannot read")
+        self.jobs.check_capacity()
+        job_id = uuid.uuid4().hex
+        folder = self.settings.upload_dir.resolve() / job_id
+        # Stored under a fixed name: the filename is user content and belongs in the job only.
+        path = folder / f"upload{Path(source).suffix.lower()}"
+        job = IngestJob(
+            job_id=job_id,
+            path=str(path),
+            source=source,
+            tenant=principal.tenant,
+            acl=tuple(acl),
+            writer_groups=writer_groups,
+            version=self.store.next_version(),
+            owner=_job_owner(principal),
+            request_id=request_id,
+        )
+        try:
+            folder.mkdir(parents=True, mode=0o700)
+            path.write_bytes(content)
+            self.jobs.enqueue(job)
+        except BaseException:
+            discard(job)
+            raise
+        logger.info("job.queued", job_id=job_id, doc_id=document_id(source))
+        return job_id
+
+    def job_status(self, job_id: str, principal: Principal) -> JobStatus | None:
+        """The job, only for the API key that created it."""
+        status = self.jobs.status(job_id)
+        return status if status is not None and status.owner == _job_owner(principal) else None
+
+    def run_job(self, job: IngestJob) -> JobResult:
+        try:
+            return run_job(job, self.settings, lambda: IndexParts(self.store, self.embedder, self.chunker))
+        finally:
+            self.retriever.invalidate()
+
+    def close(self) -> None:
+        with self._jobs_lock:
+            if self._jobs is not None:
+                self._jobs.close()
 
     def delete_source(self, source: str, principal: Principal | None = None) -> int:
         """Delete a source's chunks the principal can read. `None` deletes across every tenant."""
@@ -167,6 +245,25 @@ class ProductionRAG:
         if name == "ragas":
             return self.ragas_evaluator
         raise ValueError(f"Unknown evaluator: {name}")
+
+
+def _job_owner(principal: Principal) -> str:
+    return principal.key_digest or "anonymous"
+
+
+def _sweep_uploads(root: Path, max_age_seconds: float) -> None:
+    """Remove uploads whose job no longer exists, left by a process that died.
+
+    Only touches what `submit_upload` creates: `UPLOAD_DIR` may be set to a
+    folder that also holds other data.
+    """
+    cutoff = time.time() - max_age_seconds
+    for path in root.glob("*/upload.*"):
+        folder = path.parent
+        with contextlib.suppress(OSError):  # another process may be sweeping too
+            if re.fullmatch(r"[0-9a-f]{32}", folder.name) and not folder.is_symlink() and path.stat().st_mtime < cutoff:
+                path.unlink()
+                folder.rmdir()
 
 
 def _retrieved_sections(chunks: list[RetrievedChunk]) -> list[str]:

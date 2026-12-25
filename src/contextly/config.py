@@ -76,6 +76,9 @@ class Settings:
     api_keys_file: Path | None = None
     rate_limit_per_minute: int = 60
     max_upload_bytes: int = 20_000_000
+    job_queue: str = "local"
+    upload_dir: Path = Path(".contextly/uploads")
+    max_queued_jobs: int = 200
     abstention: str = "none"
     abstain_threshold: float = 0.0
     llm_timeout_s: float = 20.0
@@ -137,6 +140,9 @@ class Settings:
             api_keys_file=Path(os.environ["API_KEYS_FILE"]) if os.getenv("API_KEYS_FILE") else None,
             rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 60),
             max_upload_bytes=_env_int("MAX_UPLOAD_BYTES", 20_000_000),
+            job_queue=(_env_text("JOB_QUEUE") or "local").lower(),
+            upload_dir=Path(_env_text("UPLOAD_DIR") or ".contextly/uploads"),
+            max_queued_jobs=_env_int("MAX_QUEUED_JOBS", 200),
             abstain_threshold=float(os.getenv("ABSTAIN_THRESHOLD", "0") or 0),
             max_request_tokens=_env_int("MAX_REQUEST_TOKENS", 12000),
             max_request_cost_usd=float(os.getenv("MAX_REQUEST_COST_USD", "0.02") or 0.02),
@@ -171,7 +177,7 @@ class Settings:
             raise ValueError(f"Profile {path} sets unknown settings: {', '.join(unknown)}")
         coerced: dict[str, Any] = {}
         for key, value in overrides.items():
-            if key in {"chroma_path", "query_log_path", "model_cache_dir", "api_keys_file", "agent_memory_path", "embedding_cache_path"} and value is not None:
+            if key in {"chroma_path", "query_log_path", "model_cache_dir", "api_keys_file", "agent_memory_path", "embedding_cache_path", "upload_dir"} and value is not None:
                 value = Path(value)
             coerced[key] = value
         return replace(self, **coerced)

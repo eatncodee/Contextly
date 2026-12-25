@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from contextly.config import Settings
 from contextly.domain import EvalReport
 from contextly.interfaces.api import create_app
+from support import finish
 
 
 def test_http_ingest_query_refusal_and_library(tmp_path: Path):
@@ -15,6 +16,7 @@ def test_http_ingest_query_refusal_and_library(tmp_path: Path):
             gemini_api_key=None,
             embedding_provider="local-hash",
             chroma_path=tmp_path / "chroma",
+            upload_dir=tmp_path / "uploads",
             vector_store="chroma",
             chunker="section",
             collection_name="docs",
@@ -31,8 +33,9 @@ def test_http_ingest_query_refusal_and_library(tmp_path: Path):
         "/ingest",
         files={"file": ("handbook.md", body, "text/markdown")},
     )
-    assert uploaded.status_code == 200
-    assert uploaded.json()["chunks_written"] >= 1
+    assert uploaded.json()["status"] == "queued"
+    assert uploaded.headers["location"] == uploaded.json()["status_url"]
+    assert finish(client, uploaded)["chunks_written"] >= 1
 
     answer = client.post("/query", json={"question": "refund window", "section": "Refund Policy"})
     assert answer.status_code == 200
@@ -74,6 +77,7 @@ def test_http_evaluate_forwards_selected_evaluator(tmp_path: Path, monkeypatch):
         Settings(
             embedding_provider="local-hash",
             chroma_path=tmp_path / "chroma",
+            upload_dir=tmp_path / "uploads",
             vector_store="chroma",
         )
     )

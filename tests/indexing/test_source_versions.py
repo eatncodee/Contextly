@@ -177,6 +177,17 @@ def test_a_delete_across_all_tenants_includes_chunks_from_before_tenants(store):
     assert store.delete_source("a.md") == 2
 
 
+def test_a_failed_write_is_not_later_taken_for_unchanged(store, monkeypatch):
+    first = store.next_version()
+    store.replace_source("a.md", "acme", *_chunks("first"), version=first, fingerprint="f1")
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_bump", lambda *_: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            store.replace_source("a.md", "acme", *_chunks("second"), version=store.next_version(), fingerprint="f2")
+    unchanged = store.confirm_source("a.md", "acme", store.next_version(), "f1")
+    assert not unchanged or _texts(store) == {"first"}
+
+
 def test_a_delete_without_a_name_deletes_nothing(store):
     store.replace_source("a.md", "acme", *_chunks("kept"), version=store.next_version())
     assert store.delete_source("", tenant="acme") == store.delete_source("") == 0

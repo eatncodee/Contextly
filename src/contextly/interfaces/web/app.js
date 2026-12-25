@@ -20,6 +20,7 @@ let chats = loadChats();
 let currentId = chats[0]?.id || createChat().id;
 let pendingFiles = [];
 let busy = false;
+let uploading = false;
 
 function loadChats() {
   try {
@@ -101,19 +102,22 @@ drop.addEventListener("drop", (event) => {
 function stageFiles(list) {
   const next = [...(list || [])].filter((file) => file && file.name);
   pendingFiles = next;
-  uploadGo.disabled = next.length === 0 || busy;
+  uploadGo.disabled = next.length === 0 || uploading;
   uploadLog.replaceChildren();
   next.forEach((file) => uploadLog.append(logLine(file.name, "ready")));
 }
 
 uploadGo.addEventListener("click", async () => {
-  if (!pendingFiles.length || busy) return;
-  busy = true;
+  if (!pendingFiles.length || uploading) return;
+  uploading = true;
   uploadGo.disabled = true;
   const files = pendingFiles;
-  for (const file of files) {
-    const row = [...uploadLog.children].find((item) => item.dataset.name === file.name);
-    if (row) row.querySelector("em").textContent = "ingesting";
+  pendingFiles = [];
+  const rows = [...uploadLog.children];
+  const jobs = [];
+  for (const [index, file] of files.entries()) {
+    const row = rows[index];
+    setStatus(row, "uploading");
     try {
       const body = new FormData();
       body.append("file", file, file.name);
@@ -121,20 +125,62 @@ uploadGo.addEventListener("click", async () => {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         const detail = payload.detail || "Could not ingest this file";
-        if (row) mark(row, "bad", typeof detail === "string" ? detail : "Rejected");
+        mark(row, "bad", typeof detail === "string" ? detail : "Rejected");
         continue;
       }
-      const count = payload.chunks_written ?? 0;
-      if (row) mark(row, "ok", `${count} chunk${count === 1 ? "" : "s"}`);
+      setStatus(row, payload.status);
+      jobs.push(followJob(payload.status_url, row));
     } catch {
-      if (row) mark(row, "bad", "Network error");
+      mark(row, "bad", "Network error");
     }
   }
-  busy = false;
-  pendingFiles = [];
-  uploadGo.disabled = true;
+  await Promise.all(jobs);
+  uploading = false;
+  uploadGo.disabled = pendingFiles.length === 0;
   await refreshLibrary();
 });
+
+async function followJob(url, row) {
+  let misses = 0;
+  for (let wait = 300; ; wait = Math.min(wait * 1.5, 5000)) {
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    let job;
+    try {
+      const response = await fetch(url);
+      if (response.status === 404) {
+        mark(row, "bad", "The server lost track of this upload. Add it again.");
+        return;
+      }
+      if (!response.ok) throw new Error(String(response.status));
+      job = await response.json();
+      misses = 0;
+    } catch {
+      misses += 1;
+      if (misses < 10) continue;
+      mark(row, "bad", "Could not check on this upload");
+      return;
+    }
+    if (job.status === "failed") {
+      mark(row, "bad", job.error?.message || "Could not ingest this file");
+      return;
+    }
+    if (job.status === "succeeded") {
+      mark(row, "ok", outcomeText(job));
+      return;
+    }
+    setStatus(row, job.status);
+  }
+}
+
+function outcomeText(job) {
+  if (job.outcome === "unchanged") return "already up to date";
+  if (job.outcome === "superseded") return "replaced by a newer change";
+  return `${job.chunks_written} chunk${job.chunks_written === 1 ? "" : "s"}`;
+}
+
+function setStatus(row, text) {
+  row.querySelector("em").textContent = text;
+}
 
 function logLine(name, status) {
   const li = document.createElement("li");

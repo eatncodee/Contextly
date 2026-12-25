@@ -18,6 +18,25 @@ class UnsupportedFileType(ValueError):
     pass
 
 
+class UnreadableFile(ValueError):
+    """The bytes are not a valid file of their type. Trying again cannot help."""
+
+
+class InvalidFilename(ValueError):
+    pass
+
+
+# The usual limit of a file system. Longer names also do not fit a Postgres index entry.
+MAX_FILENAME_BYTES = 255
+
+
+def check_filename(name: str) -> None:
+    if len(name.encode("utf-8", "surrogatepass")) > MAX_FILENAME_BYTES:
+        raise InvalidFilename(f"The filename is longer than {MAX_FILENAME_BYTES} bytes.")
+    if any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in name):
+        raise InvalidFilename("The filename contains control characters.")
+
+
 def document_id(source: str) -> str:
     """Stable id for a source name. Logs carry this instead of the filename."""
     return sha256_text(source)[:16]
@@ -49,6 +68,8 @@ def load_bytes(filename: str, content: bytes) -> LoadedDocument:
         raise UnsupportedFileType(
             f"Unsupported file type '{suffix}'. Supported: PDF, DOCX, TXT, MD."
         )
+    # Postgres text cannot hold NUL, and PDFs do contain it.
+    pages = [Page(number=page.number, text=page.text.replace("\0", "")) for page in pages]
     source = Path(filename).name
     return LoadedDocument(
         source=source,
@@ -92,11 +113,13 @@ def _pdf_pages(content: bytes) -> list[Page]:
     try:
         reader = PdfReader(io.BytesIO(content))
     except Exception as exc:
-        raise ValueError(f"Error processing PDF: {exc}") from exc
+        raise UnreadableFile(f"Error processing PDF: {exc}") from exc
     pages: list[Page] = []
-    for index, page in enumerate(reader.pages, start=1):
-        text = page.extract_text() or ""
-        pages.append(Page(number=index, text=text.strip()))
+    try:
+        for index, page in enumerate(reader.pages, start=1):
+            pages.append(Page(number=index, text=(page.extract_text() or "").strip()))
+    except Exception as exc:
+        raise UnreadableFile(f"Error processing PDF: {exc}") from exc
     return pages or [Page(number=1, text="")]
 
 
@@ -104,7 +127,7 @@ def _docx_text(content: bytes) -> str:
     try:
         document = Document(io.BytesIO(content))
     except Exception as exc:
-        raise ValueError(f"Error processing DOCX: {exc}") from exc
+        raise UnreadableFile(f"Error processing DOCX: {exc}") from exc
     return "\n".join(paragraph.text for paragraph in document.paragraphs).strip()
 
 
@@ -112,4 +135,4 @@ def _txt_text(content: bytes) -> str:
     try:
         return content.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ValueError(f"Error processing text file: {exc}") from exc
+        raise UnreadableFile(f"Error processing text file: {exc}") from exc
