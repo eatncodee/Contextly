@@ -125,12 +125,12 @@ class FastEmbedEmbedder:
     `IndexMismatch` instead of mixing vector spaces.
     """
 
-    def __init__(self, model: str, cache_dir: Path) -> None:
+    def __init__(self, model: str, cache_dir: Path, threads: int = 0) -> None:
         try:
             from fastembed import TextEmbedding
         except ImportError as exc:
             raise ImportError("EMBEDDING_PROVIDER=fastembed needs `uv sync --extra local`") from exc
-        self._model = TextEmbedding(model_name=model, cache_dir=str(cache_dir))
+        self._model = TextEmbedding(model_name=model, cache_dir=str(cache_dir), threads=threads or None)
         self.name = f"fastembed/{model}"
         self.dim = len(next(iter(self._model.query_embed(["probe"]))))
 
@@ -143,7 +143,8 @@ class FastEmbedEmbedder:
 
 EMBEDDERS: Registry[Embedder] = Registry("embedding provider")
 EMBEDDERS.register(
-    "fastembed", lambda settings: FastEmbedEmbedder(settings.local_embedding_model, settings.model_cache_dir)
+    "fastembed",
+    lambda settings: FastEmbedEmbedder(settings.local_embedding_model, settings.model_cache_dir, settings.embed_threads),
 )
 EMBEDDERS.register("local-hash", lambda settings: HashEmbedder())
 EMBEDDERS.register("gemini", lambda settings: GeminiEmbedder(settings))

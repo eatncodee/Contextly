@@ -41,6 +41,7 @@ Dependencies point downward. Do not import a layer from a layer below it.
 - `generation/` covers query rewrite, rerank, grounded generation, and the query pipeline.
 - `evaluation/` has the evaluators.
 - `resilience.py` (retry, breaker, budget, rate limit), `sandbox.py` (TTL environments), and `security.py` (principals, tenant scoping) are cross-cutting helpers.
+- `redis_client.py` opens every Redis connection.
 - `logs.py` holds structured logging. It imports nothing from the project, so any layer may use it.
 - `compare.py` is the legacy chunker harness; `bench.py` and `gate.py` run the golden-set benchmark and the CI gate.
 - `agent/` is the LangGraph research agent. It sits above `app.py` and calls `ProductionRAG` only.
@@ -51,7 +52,7 @@ Dependencies point downward. Do not import a layer from a layer below it.
 ## Commands
 
 ```bash
-uv sync --extra local --extra agent   # add --extra monitoring for RAGAS + Langfuse
+uv sync --extra local --extra agent --extra queue   # add --extra monitoring for RAGAS + Langfuse
 uv run ruff check src tests
 uv run mypy
 uv run pytest
@@ -59,6 +60,7 @@ uv run contextly ingest examples/corpus
 uv run contextly query "How long do customers have to request a refund?"
 uv run contextly eval examples/eval_set.json
 uv run contextly golden-check
+uv run contextly worker   # JOB_QUEUE=redis
 uv run contextly bench profiles/ladder/*.toml
 uv run contextly gate
 uv run contextly ask "What is a DaemonSet? How do I limit it to some nodes?"
@@ -107,3 +109,30 @@ is present.
   reconnect. Checked by `tests/indexing/test_pgvector_reconnect.py`.
 - Two API keys can share a name. Identify a caller by `Principal.key_digest`,
   never by `key_id`. Checked by `tests/interfaces/test_jobs_api.py`.
+- RQ's defaults left a dead worker's job waiting for over 7 minutes, because
+  idle workers look for lost jobs only when they wake. The timings in
+  `jobs/redis_queue.py` depend on each other. Checked by
+  `test_a_dead_workers_job_restarts_within_three_minutes`; also run
+  `scripts/crash_test.py` after changing them.
+- We claimed JSON payloads stop code execution from Redis, but RQ imports any
+  function name it finds there. Treat everything read from Redis as untrusted:
+  workers run `execute` only and build file paths themselves. Checked by
+  `test_a_worker_runs_no_other_function_named_in_redis` and
+  `test_a_job_cannot_point_a_worker_at_another_file`.
+- RQ can drop a job when a process or Redis stops between two of its writes
+  (INC-006). `_reconcile` in `jobs/redis_queue.py` finds such jobs, so keep
+  every accepted job in its open-jobs set. Checked by
+  `test_a_job_that_rq_no_longer_holds_is_restarted`.
+- Recovery ran a job twice when several workers looked at once, and one-worker
+  tests could not show it. Test anything that every worker does with several at
+  the same time. Checked by `test_several_workers_restart_a_lost_job_once`.
+- RQ lets a second attempt at a job overwrite the first one's status, so an
+  indexed upload could end as failed. Read and write results only through
+  `_record` and `_result` in `jobs/redis_queue.py`. Checked by
+  `test_the_first_attempt_to_end_decides_the_result`.
+- One broken entry in Redis stopped recovery for every job. Handle entries one at
+  a time, and read jobs only through `_load`. Checked by
+  `test_a_job_nobody_can_read_does_not_hold_up_the_others`.
+- The crash test passed with no kills and with leaked files. A test that causes
+  faults must fail when too few happened. Checked by `--min-kills` in
+  `scripts/crash_test.py`.

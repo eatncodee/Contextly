@@ -1,3 +1,25 @@
+x-contextly: &contextly
+  build: .
+  image: contextly
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://contextly:${POSTGRES_PASSWORD}@db:5432/contextly
+    VECTOR_STORE: pgvector
+    PROFILE: profiles/production.toml
+    JOB_QUEUE: redis
+    REDIS_URL: redis://redis:6379/0
+    UPLOAD_DIR: /data/uploads
+    EMBED_THREADS: ${EMBED_THREADS:-2}
+  volumes:
+    - appdata:/data
+    - models:/home/contextly/.cache/contextly
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -13,24 +35,40 @@ services:
       timeout: 3s
       retries: 10
 
+  redis:
+    image: redis:8-alpine
+    # Every accepted upload must survive a restart, and none may be evicted to save memory.
+    command: redis-server --appendonly yes --appendfsync always --maxmemory-policy noeviction
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   app:
-    build: .
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql://contextly:${POSTGRES_PASSWORD}@db:5432/contextly
-      VECTOR_STORE: pgvector
-      PROFILE: profiles/production.toml
+    <<: *contextly
     ports:
       - "8000:8000"
-    volumes:
-      - appdata:/data
-      - models:/home/contextly/.cache/contextly
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
+
+  worker:
+    <<: *contextly
+    command: ["contextly", "worker"]
+    # Passes SIGTERM on while Python is still starting, when a container's first process would ignore it.
+    init: true
+    # Queries come first when the CPU is full. `nice` does not reach across containers.
+    cpu_shares: 256
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: ${INGEST_WORKERS:-2}
+    # Time to finish the running job. A job cut off here is retried by another worker.
+    stop_grace_period: 2m
 
 volumes:
   pgdata:
+  redisdata:
   appdata:
   models:

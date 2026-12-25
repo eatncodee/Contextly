@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from contextly.config import Settings
 from contextly.indexing.base import IndexMismatch, SourceForbidden, VectorIndex
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import MetadataFilter
-from contextly.ingestion.loaders import UnreadableFile, UnsupportedFileType
+from contextly.ingestion.loaders import UnreadableFile, UnsupportedFileType, file_type_for
 from contextly.ingestion.pipeline import ingest_file
 from contextly.ingestion.strategies import ChunkingStrategy
 from contextly.jobs.base import IngestJob, JobFailed, JobResult
@@ -78,7 +79,8 @@ def fingerprint(content: bytes, acl: tuple[str, ...], settings: Settings) -> str
 def run_job(job: IngestJob, settings: Settings, open_index: Callable[[], IndexParts]) -> JobResult:
     """Index one accepted upload. Raises `JobFailed` when retrying cannot help.
 
-    Running a job twice is safe, also when the first run died after writing.
+    Running a job twice is safe, also when the first run died after writing. The
+    queue deletes the upload, and only once it has recorded how the job ended.
     """
     with log_context(request_id=job.request_id, job_id=job.job_id, tenant=job.tenant):
         try:
@@ -89,9 +91,7 @@ def run_job(job: IngestJob, settings: Settings, open_index: Callable[[], IndexPa
                 raise
             code = next((code for kind, code in _PERMANENT if isinstance(exc, kind)), "internal_error")
             logger.exception("job.failed", reason=code, error_type=type(exc).__name__)
-            discard(job)
             raise JobFailed(code) from exc
-        discard(job)
         logger.info("job.succeeded", outcome=result.outcome, chunks=result.chunks_written)
         return result
 
@@ -99,7 +99,7 @@ def run_job(job: IngestJob, settings: Settings, open_index: Callable[[], IndexPa
 def _index(job: IngestJob, settings: Settings, parts: IndexParts) -> JobResult:
     store, path = parts.store, Path(job.path)
     state = store.source_state(job.source, job.tenant)
-    # Checked before the file is read: an earlier run that got this far may have removed it.
+    # Checked before the file is read, because a job that ended has lost its file.
     if state is not None and state.version == job.version:
         return JobResult("indexed", len(store.scan(MetadataFilter(source=job.source, tenant=job.tenant))))
     if state is not None and state.version > job.version:
@@ -111,6 +111,14 @@ def _index(job: IngestJob, settings: Settings, parts: IndexParts) -> JobResult:
         path, job.source, store, parts.embedder, parts.chunker, job.version, job.tenant, job.acl, job.writer_groups, digest
     )
     return JobResult(written.outcome, written.chunks)
+
+
+def upload_path(settings: Settings, job_id: str, source: str) -> Path:
+    """Where an upload is stored. The name is fixed, because the filename is user content."""
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise ValueError("malformed job id")
+    file_type_for(Path(source))
+    return settings.upload_dir.resolve() / job_id / f"upload{Path(source).suffix.lower()}"
 
 
 def discard(job: IngestJob) -> None:

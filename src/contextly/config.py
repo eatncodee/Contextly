@@ -77,8 +77,10 @@ class Settings:
     rate_limit_per_minute: int = 60
     max_upload_bytes: int = 20_000_000
     job_queue: str = "local"
+    redis_url: str | None = None
     upload_dir: Path = Path(".contextly/uploads")
     max_queued_jobs: int = 200
+    embed_threads: int = 0  # per process, for the local model; 0 uses every core
     abstention: str = "none"
     abstain_threshold: float = 0.0
     llm_timeout_s: float = 20.0
@@ -141,8 +143,10 @@ class Settings:
             rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 60),
             max_upload_bytes=_env_int("MAX_UPLOAD_BYTES", 20_000_000),
             job_queue=(_env_text("JOB_QUEUE") or "local").lower(),
+            redis_url=_env_text("REDIS_URL"),
             upload_dir=Path(_env_text("UPLOAD_DIR") or ".contextly/uploads"),
             max_queued_jobs=_env_int("MAX_QUEUED_JOBS", 200),
+            embed_threads=_env_int("EMBED_THREADS", 0),
             abstain_threshold=float(os.getenv("ABSTAIN_THRESHOLD", "0") or 0),
             max_request_tokens=_env_int("MAX_REQUEST_TOKENS", 12000),
             max_request_cost_usd=float(os.getenv("MAX_REQUEST_COST_USD", "0.02") or 0.02),

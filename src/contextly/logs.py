@@ -185,6 +185,8 @@ def configure_logging(level: str = "INFO", fmt: str = "text", stream: TextIO | N
     root.addHandler(handler)
     root.setLevel(logging.WARNING)
     logging.getLogger(_ROOT).setLevel(level)
+    # RQ describes every job it moves; `job.*` events already say that with ids.
+    logging.getLogger("rq").setLevel(logging.WARNING)
     # pypdf warns once per damaged object, so one small upload could write thousands of lines.
     logging.getLogger("pypdf").setLevel(logging.CRITICAL)
     logging.getLogger("uvicorn.error").addFilter(_no_websocket_advice)

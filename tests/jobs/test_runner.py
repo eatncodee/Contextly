@@ -19,8 +19,8 @@ UNRELATED = {
     "top_k", "candidate_k", "hnsw_space", "hnsw_m", "hnsw_construction_ef", "hnsw_search_ef", "rerank_semantic_weight",
     "rerank_bm25_weight", "rerank_section_weight", "mmr_lambda", "query_rewrite", "retriever", "reranker", "generator",
     "answer_prompt", "rewrite_prompt", "rrf_k", "embedding_cache_path", "agent_planner", "agent_max_steps",
-    "agent_memory_path", "stale_after_days", "api_keys_file", "rate_limit_per_minute", "max_upload_bytes", "job_queue",
-    "upload_dir", "max_queued_jobs", "abstention", "abstain_threshold", "llm_timeout_s", "llm_max_attempts",
+    "agent_memory_path", "stale_after_days", "api_keys_file", "rate_limit_per_minute", "max_upload_bytes", "job_queue", "redis_url",
+    "upload_dir", "max_queued_jobs", "embed_threads", "abstention", "abstain_threshold", "llm_timeout_s", "llm_max_attempts",
     "breaker_failures", "breaker_reset_s", "max_output_tokens", "max_request_tokens", "max_request_cost_usd",
     "input_cost_per_mtok", "output_cost_per_mtok", "cross_encoder_model", "model_cache_dir", "profile", "query_log_path",
     "log_level", "log_format", "langfuse_public_key", "langfuse_secret_key", "langfuse_host",
@@ -95,7 +95,7 @@ def test_an_unchanged_upload_still_beats_a_different_one_accepted_before_it(rag,
 def test_running_a_finished_job_again_changes_nothing(rag, tmp_path):
     job = _job(rag, tmp_path, b"# A\n\nfirst")
     first = rag.run_job(job)
-    assert not Path(job.path).exists()
+    Path(job.path).unlink()
     assert rag.run_job(job) == first  # a worker killed after writing runs again without its file
     rag.run_job(_job(rag, tmp_path, b"# A\n\nsecond"))
     assert rag.run_job(job).outcome == "superseded"
@@ -110,7 +110,6 @@ def test_a_damaged_file_fails_for_good_and_keeps_the_old_version(rag, tmp_path, 
     with pytest.raises(JobFailed) as failed:
         rag.run_job(job)
     assert failed.value.code == code
-    assert not Path(job.path).parent.exists()
 
 
 @pytest.mark.parametrize("error", [TransientError("x"), psycopg.OperationalError("x"), ConnectionResetError(), TimeoutError()])

@@ -131,6 +131,8 @@ def main(argv: list[str] | None = None) -> None:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
 
+    sub.add_parser("worker", help="Index queued uploads (JOB_QUEUE=redis). Run as many as you need")
+
     args = parser.parse_args(argv)
     if args.command == "components":
         print(json.dumps(_components(), indent=2))
@@ -198,11 +200,21 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(f"profile not found: {args.profile}")
     settings = load_settings(args.profile)
     # One-shot commands stay quiet unless asked: `bench` alone would log 160 queries per profile.
-    default_level = "INFO" if args.command == "serve" else "WARNING"
+    default_level = "INFO" if args.command in {"serve", "worker"} else "WARNING"
     try:
         configure_logging(settings.log_level or default_level, settings.log_format)
     except ValueError as exc:
         parser.error(str(exc))
+    if args.command == "worker":
+        try:
+            from contextly.jobs.redis_queue import run_worker
+        except ImportError:
+            parser.error("the worker needs `uv sync --extra queue`")
+        try:
+            run_worker(settings)
+        except ValueError as exc:
+            parser.error(str(exc))
+        return
     if args.command in {"bench", "gate", "agent-eval", "optimize"} and settings.embedding_cache_path is None:
         settings = replace(settings, embedding_cache_path=Path(".contextly/embeddings.db"))
     if args.command == "bench":
@@ -377,9 +389,13 @@ def main(argv: list[str] | None = None) -> None:
 
         from contextly.interfaces.api import create_app
 
+        try:
+            api = create_app(rag=rag)
+        except (ImportError, ValueError) as exc:
+            parser.error(str(exc))
         # RequestLog writes the access line. Uvicorn's own would print raw paths, which contain filenames,
         # and its WebSocket line ignores access_log, so upgrades are off: there are no such routes.
-        uvicorn.run(create_app(rag=rag), host=args.host, port=args.port, log_config=None, access_log=False, ws="none")
+        uvicorn.run(api, host=args.host, port=args.port, log_config=None, access_log=False, ws="none")
 
 
 def _golden_check(golden: Path, corpus: Path) -> None:

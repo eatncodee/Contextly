@@ -63,6 +63,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
 
     app = FastAPI(title="Contextly", version="0.1.0", lifespan=lifespan)
     app.state.rag = rag
+    queue_name = rag.jobs.name  # opened here so a wrong setting stops the server, not the first upload
     keys = KeyRing.from_file(rag.settings.api_keys_file) if rag.settings.api_keys_file else None
     if keys is None:
         logger.warning("auth.disabled", reason="api_keys_file_unset", tenant=Principal().tenant)
@@ -138,6 +139,7 @@ def create_app(settings: Settings | None = None, rag: ProductionRAG | None = Non
             "embedding_provider": rag.embedder.name,
             "vector_store": rag.settings.resolved_vector_store(),
             "chunker": rag.settings.chunker,
+            "job_queue": queue_name,
         }
 
     @app.get("/documents")
