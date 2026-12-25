@@ -396,14 +396,15 @@ class _IngestWorker(Worker):
 
 @contextlib.contextmanager
 def _finish_forking() -> Iterator[None]:
-    """Hold back a stop request, whose exception would make this process lose track of a child it just forked."""
+    """Hold back a stop request, whose exception would make this process lose track of a child it just forked.
+
+    The next `heartbeat` acts on it.
+    """
     _IngestWorker.forking = True
     try:
         yield
     finally:
         _IngestWorker.forking = False
-    if _IngestWorker.stopping:
-        raise StopRequested
 
 
 def _queue_name(settings: Settings) -> str:
