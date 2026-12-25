@@ -165,7 +165,9 @@ jobs:
           tags: contextly:ci
           load: true
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Only main saves. A pull request's copy is readable by that pull request alone, takes a
+          # minute to upload, and pushes out the caches every branch reads.
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
       - name: Smoke test the container
         run: |
           docker run -d --name contextly -p 8000:8000 -e EMBEDDING_PROVIDER=local-hash contextly:ci
