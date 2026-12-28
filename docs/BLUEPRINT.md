@@ -591,6 +591,15 @@ Lite and the citation guard, the system declined 80 of 80 unsupported
 questions and 14 of 240 supported ones. The offline production profile
 declined 62 of 80 unsupported questions and 36 of 240 supported ones.
 
+The [question analysis](../results/README.md#question-analysis) compares the
+159 unchanged Kubernetes cases and separates retrieval coverage from refusal
+decisions. The [performance report](../results/performance/README.md) measures
+latency independently of the quality gate. `scripts/bench_latency.py` runs
+the offline production pipeline on the 200 Kubernetes questions. Its
+`--scale` mode times dense and hybrid retrieval of 40 candidates over
+synthetic single-chunk documents with local hash embeddings. Both modes
+use isolated Chroma directories and save individual timing samples.
+
 A retrieved chunk is relevant to an evidence quote when it has the same
 source (or a listed alternative) and matches a contiguous sequence of words
 from the corresponding quote. Quotes of up to eight words require a full

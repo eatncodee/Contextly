@@ -68,6 +68,21 @@ The Gemini pipeline found all required evidence in the candidate pool for
 The [agent memory ablation](../results/agent.json) measured 3/11 successful
 follow-ups without memory and 5/11 with memory on a separate task set.
 
+### Query latency and scale
+
+Across 200 Kubernetes queries, the offline production pipeline retrieved
+40 candidates in a median **55 ms**. Including cross-encoder reranking and
+an extractive answer or refusal, median latency was **1.68 s** and p95 was
+**2.25 s**.
+
+A separate test indexed **100,000 synthetic, single-chunk documents** with
+local hashing on a four-core CPU. With one client, dense retrieval took
+**12.94 ms** at the median and **15.29 ms** at p95. With four clients,
+throughput reached **90.6 dense searches/s** or **2.7 hybrid searches/s**.
+These figures cover candidate retrieval only.
+
+[Latency percentiles, indexing speed, memory and raw samples](../results/performance/README.md)
+
 ## 4. Feature tour
 
 ### Retrieval

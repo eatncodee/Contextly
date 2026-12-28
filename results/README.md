@@ -62,7 +62,9 @@ chunks and the original 0.725 refusal threshold. The Gemini profile uses
   questions. Near-misses ask for missing details about topics present in the
   corpus. The other 35 ask for external information.
 * Timings include concurrent workloads and, for hosted runs, pacing. Use the
-  latency columns only to describe these runs.
+  latency columns only to describe these runs. See the separate
+  [performance benchmark](performance/README.md) for latency by stage,
+  search throughput and memory at three index sizes.
 
 ## Question analysis
 
