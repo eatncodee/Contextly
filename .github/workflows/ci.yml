@@ -40,7 +40,9 @@ jobs:
       - name: Types
         run: uv run --no-sync mypy
       - name: Golden set integrity
-        run: uv run --no-sync contextly golden-check
+        run: |
+          uv run --no-sync contextly golden-check
+          uv run --no-sync contextly golden-check --corpus evals/fastapi/corpus --golden evals/fastapi/golden.jsonl
       - name: Tests
         run: uv run --no-sync pytest -m "not network"
 

@@ -1,0 +1,16 @@
+name = "production-gemini-35-lite"
+description = "Production with Gemini 3.5 Flash Lite, answer@v2 and the citation guard."
+
+embedding_provider = "fastembed"
+chunker = "parent-child"
+chunk_size = 800
+chunk_overlap = 120
+retriever = "hybrid"
+reranker = "cross-encoder"
+query_rewrite = "off"
+candidate_k = 40
+top_k = 5
+generator = "gemini"
+chat_model = "gemini-3.5-flash-lite"
+abstention = "threshold"
+abstain_threshold = 0.725

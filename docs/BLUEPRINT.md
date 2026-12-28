@@ -574,10 +574,18 @@ and `golden.jsonl`, 200 questions, including 160 answerable with verbatim
 grep-verified near-misses). `contextly golden-check` proves every quote is
 an exact substring of its source.
 
+The second benchmark uses 64 [FastAPI pages](../evals/fastapi/SOURCE.md)
+and 120 questions, 80 answerable and 40 unanswerable. Each of the 211
+pages across the two corpora supplies primary evidence. Both datasets run
+through `golden-check` in CI. Each corpus has its own index and ledger.
+The combined benchmark pools per-question scores across these two runs.
+
 A retrieved chunk is relevant to an evidence quote when it has the same
 source (or a listed alternative) and matches a contiguous sequence of words
 from the corresponding quote. Quotes of up to eight words require a full
-match. Longer quotes require half the words, rounded up. `contextly bench PROFILE...` groups profiles by
+match. Longer quotes require half the words, rounded up.
+
+`contextly bench PROFILE...` groups profiles by
 index configuration, ingests once per group into a TTL sandbox
 (`sandbox.py`: removed on exit or exception, swept after `ttl` if a process
 dies), and scores:
@@ -592,7 +600,7 @@ dies), and scores:
 | faithfulness | Answer sentences whose content words mostly appear in one retrieved chunk |
 | refusal_accuracy | Unanswerable questions refused |
 | false_refusal_rate | Answerable questions refused |
-| quality | Mean of recall@k, MRR, citation_support × (1 − false_refusal_rate), answer_f1, refusal_accuracy |
+| quality | Mean of recall@k, MRR, citation_support, answer_f1, refusal_accuracy |
 
 Metrics never use the pipeline's own embedder, so profiles are comparable.
 Results upsert `results/ledger.json` (with commit and dataset fingerprint)

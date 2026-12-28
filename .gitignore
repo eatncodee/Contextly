@@ -10,6 +10,7 @@ dist/
 *.egg-info/
 .sandboxes/
 results/runs/
+results/*/runs/
 .contextly/
 
 # Local notes, never published
