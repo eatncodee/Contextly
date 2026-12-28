@@ -10,11 +10,9 @@ new benchmark run.
 Contextly is a production-grade retrieval-augmented generation (RAG) system
 that answers questions from a document corpus with a citation for every
 claim, and says **no** when the documents do not contain the answer. It is
-measured on 147 Kubernetes documentation pages and a 160-question golden
-benchmark, 32 of which are deliberately unanswerable. Every pipeline stage
-is a swappable implementation behind a typed interface, every upgrade is
-benchmarked before it is kept, and a pull request that lowers the numbers
-fails CI.
+measured on 320 questions across 147 Kubernetes pages and 64 FastAPI
+pages. The two indexes are evaluated separately and the individual results
+are pooled. CI validates both datasets and gates Kubernetes quality.
 
 ## 2. Why it is a strong project
 
@@ -22,7 +20,7 @@ fails CI.
   verified against the passages that were actually retrieved, never
   patched in after the fact.
 - **It is measured, not claimed.** A verbatim-evidence golden set, standard
-  IR metrics, a 14-step one-change-per-step ablation, and a CI gate that
+  IR metrics, ten profiles scored on both corpora and a CI gate that
   blocks regressions.
 - **It reports negative results.** A score threshold for refusing did not
   generalize to held-out data; the docs say so and the design changed.
@@ -35,30 +33,35 @@ fails CI.
 
 ## 3. Headline numbers
 
-All on the 160-question benchmark, top-5 retrieval.
+The Gemini pipeline found at least one supporting passage in the top five
+for **230 of 240** answerable questions (95.8% Hit@5).
+It declined **80 of 80** unanswerable questions, including
+45 of 45 near-misses. It also declined **14 of 240**
+answerable questions (5.8%).
 
-| What | Number | Source |
-| --- | --- | --- |
-| Retrieval recall@5, first rung → best stack | 40% → 90% | `results/RESULTS.md` (`01-fixed` → `12-parent-child`) |
-| Hit@5 | 42% → 94% | same |
-| MRR | 0.29 → 0.86 | same |
-| Unanswerable questions declined, with Gemini | 32 / 32 | `production-gemini` row |
-| False refusals (answerable questions refused), with Gemini | 7.8% | same |
-| Near-miss questions declined (on topic, but not in the docs), offline → Gemini | 3 / 16 → 16 / 16 | `production` → `production-gemini` |
-| Unanswerable questions that got an answer anyway | 13 → 0 of 32 | same, via `contextly diagnose` |
-| Questions with no loss at any stage | 103 → 134 of 160 | same |
-| Evidence found in the candidate pool, before the top-5 cut | 98% (all of it for 124 of 128) | per-item `candidate_recall` in `results/runs/production-gemini.json` |
-| Citation support (cited passage really holds the evidence) | 48% → 81% | `production` → `production-gemini` |
-| Answer token F1 | 0.20 → 0.54 | same |
-| Replies accepted by the citation guard | 134 of 136 (7 after one re-ask) | per-item `guard` in `results/runs/production-gemini.json` |
-| Score-threshold refusal on held-out data | 33% | `results/calibration.json` |
-| Agent follow-up success, memory off → on | 27% → 45% (11 tasks) | `results/agent.json` |
-| Tests | 187 | `uv run pytest --collect-only` |
-| CI gate tolerance | fails on any metric drop > 0.02 | `.github/workflows/ci.yml`, `results/baseline.json` |
+| Corpus | Profile | Hit@5 | Recall@5 | MRR@5 | Citation support | Answer F1 | Correct refusals | False refusals |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Kubernetes | Fixed | 68/160 | 40.9% | 0.297 | 27.1% | 0.147 | 29/40 | 60/160 |
+| Kubernetes | Extractive | 151/160 | 91.6% | 0.864 | 49.1% | 0.199 | 26/40 | 21/160 |
+| Kubernetes | Gemini | 151/160 | 91.6% | 0.864 | 84.0% | 0.524 | 40/40 | 10/160 |
+| FastAPI | Fixed | 36/80 | 42.7% | 0.293 | 25.2% | 0.087 | 35/40 | 39/80 |
+| FastAPI | Extractive | 79/80 | 98.8% | 0.951 | 49.2% | 0.140 | 36/40 | 15/80 |
+| FastAPI | Gemini | 79/80 | 98.8% | 0.951 | 92.5% | 0.423 | 40/40 | 4/80 |
+| Both | Fixed | 104/240 | 41.5% | 0.296 | 26.5% | 0.127 | 64/80 | 99/240 |
+| Both | Extractive | 230/240 | 94.0% | 0.893 | 49.1% | 0.179 | 62/80 | 36/240 |
+| Both | Gemini | 230/240 | 94.0% | 0.893 | 86.8% | 0.491 | 80/80 | 14/240 |
 
-What moved retrieval the most (ladder rows): adding BM25 took recall@5 from
-43% to 78%, BGE-small embeddings took it to 86%, and cross-encoder
-reranking mainly improved ranking (MRR 0.70 → 0.81).
+Source data and scoring rules are in the [benchmark report](../results/README.md).
+The [combined metrics](../results/combined.json) include the stage counts.
+The original [14-profile ladder](../results/archive/k8s-160/RESULTS.md)
+uses the smaller Kubernetes dataset.
+
+On the 240 answerable questions, MRR@5 rose from 0.296 to 0.893
+and mean evidence recall rose from 41.5% to 94.0%.
+The Gemini pipeline found all required evidence in the candidate pool for
+236 questions and in the final results for 221.
+The [agent memory ablation](../results/agent.json) measured 3/11 successful
+follow-ups without memory and 5/11 with memory on a separate task set.
 
 ## 4. Feature tour
 
@@ -97,9 +100,9 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
 - **Versioned prompts:** every answer records `name@version#fingerprint`.
 
 ### Evaluation
-- A golden set of 160 Kubernetes questions with **verbatim evidence
-  quotes**, checked in CI (`contextly golden-check`). Because labels are
-  quotes, not chunk ids, the same questions score every chunker.
+- Two golden sets contain 240 answerable items with verbatim evidence and
+  80 refusal cases. Evidence quotes stay valid across different chunkers.
+
 - Metrics: hit, recall, precision, MRR, nDCG at k; citation validity,
   support, and recall; answer F1; faithfulness; refusal accuracy split into
   out-of-scope and near-miss; false-refusal rate; error rate.
@@ -115,9 +118,9 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
 ### Autopilot
 - `diagnose` attributes every miss to the stage that lost it: retrieval,
   rerank, refusal, citation, or hallucination.
-  On the Gemini run it changed the to-do list: of 26 lost questions, 15 lost
-  evidence between the candidate pool and the top 5, and only 1 was never
-  retrieved. 9 of those 15 are multi-hop.
+  On the Gemini run, 1 questions had no candidate evidence and
+  17 lost evidence between candidate retrieval and the top five.
+
 - `optimize` searches 162 pipeline configurations with successive halving
   on a dev split and reports the winner and a Pareto frontier on held-out
   questions.
@@ -162,12 +165,12 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
 ### Engineering and delivery
 - Python 3.14, uv, FastAPI API, CLI, and a chat page.
 - Chroma locally, PostgreSQL + pgvector (HNSW) in Docker Compose.
-- GitHub Actions: ruff, mypy, pytest (187 tests), golden-set integrity,
+- GitHub Actions: ruff, mypy, pytest (377 tests at this benchmark revision), golden-set integrity,
   pgvector integration tests against a Postgres service, the quality gate
   with a PR comment, and a Docker build with a health-check smoke test.
 - Every stage is a `Protocol` with a named registry, selected by one TOML
   profile (`contextly components` lists them).
-- Four blameless incident write-ups in `docs/incidents/`.
+- Six incident write-ups in `docs/incidents/`.
 
 ### More that is built
 - **Query rewriting:** off, heuristic, or Gemini; multi-query retrieval is
@@ -177,7 +180,7 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
 - **Five versioned prompts:** `answer@v1`, `answer@v2` (fenced context and a
   retry template), `rewrite@v1`, `propositions@v1`, `plan@v1`. New behavior
   means a new version file, never an in-place edit.
-- **Golden-set repairs are documented:** an audit's changes to 73 items are
+- **Golden-set repairs are documented:** the original audit's edits are
   recorded one line each (id, what, why) in
   `evals/k8s/changes/2026-11-28-audit-repairs.md`.
 - **Agent follow-up suite:** 14 two-turn conversations in
@@ -191,33 +194,25 @@ reranking mainly improved ranking (MRR 0.70 → 0.81).
 **Fabricated citations (INC-003, severity S1).** The original generator
 stamped the top chunk's label on model sentences that cited nothing, so
 hallucinations carried real-looking sources; it was caught in code review.
-Built the citation guard: verify, re-ask once, fall back to quoting. On the
-160-question Gemini run (`results/runs/production-gemini.json`, per-item
-`guard`):
+The citation guard verifies each citation and retries once before falling
+back to quotes. The two Gemini runs produced these outcomes.
 
-| Outcome | Replies |
-| --- | --- |
-| Accepted on the first try (cited answer or the model's own refusal) | 127 |
-| Accepted after one citation re-ask | 7 |
-| Fell back to direct quotes (citations still failed) | 1 |
-| Degraded to quotes after model retries ran out | 1 |
-| Refused by the score threshold before reaching the model | 24 |
+| Citation guard outcome | Kubernetes | FastAPI | Total |
+| --- | ---: | ---: | ---: |
+| Declined before generation | 31 | 33 | 64 |
+| Accepted first response, including refusals | 160 | 79 | 239 |
+| Accepted after a citation retry | 8 | 8 | 16 |
+| Fell back to extractive after citation checks | 1 | 0 | 1 |
 
-Against the extractive generator, citation support rose from 48% to 81%, and 134 of the 136 replies that
-reached the model were accepted. Two later fixes closed related gaps: a
-heading containing `?` split a valid citation in two, and a NUL sequence in
-an answer could fake the guard's citation mask.
+Citation support rose from 49.1% for extractive answers to
+86.8% with Gemini and the guard. The comparison includes both
+the generator and its validation logic.
 
-**A refusal threshold that did not generalize.** A rerank-score threshold
-chosen on dev data refused only 33% of unanswerable questions on held-out
-data. Kept it as a cheap first filter and let the model's cite-or-decline
-judgment handle the rest: 32 of 32 declined (19 by the threshold, 13 by the
-model) at 7.8% false refusals.
-
-**Retrieval from 40% to 90% recall@5.** Ran 14 rungs, one change each, from
-fixed-size chunks with hashing embeddings to hybrid BM25 + BGE dense search,
-cross-encoder reranking, and parent-child chunking. Lexical search was the
-single biggest jump.
+**Abstention.** The [original threshold calibration](../results/archive/k8s-160/calibration.json) declined 33% of
+unanswerables on its held-out split. The expanded benchmark keeps the same
+0.725 threshold. The offline profile declined 27 of 45 near-misses,
+compared with 45 for Gemini with the guard. Both metrics include
+questions from the earlier calibration set.
 
 **A permission bypass found in review.** A writer could replace a document
 their ACL hid from them by re-uploading the same filename. Added a
@@ -256,16 +251,15 @@ success from 27% to 45%.
 - "Production-grade" means built and tested for production concerns; there
   is no real user traffic, so there are no latency-at-scale or uptime
   numbers.
-- The Gemini numbers are one run; 32 unanswerable questions and 11
-  follow-up tasks are small samples.
-- Multi-hop is the weakest category: 4 of 16 come through with no loss,
-  mostly because one of the passages needed drops out of the top 5.
-- The 48% → 81% citation gain compares the extractive generator with Gemini
-  behind the guard. It measures the two together, not the guard alone.
+- The Gemini results represent one run on each corpus. The questions were
+  authored from the documents and may share vocabulary with them.
+- On questions labeled multi-hop, 10 of 25 had no measured stage loss.
+  This diagnostic checks evidence coverage. A human might still disagree
+  with the answer.
 - With memory on, the agent wrongly answered 2 of 3 follow-ups it should have
   declined, against 1 of 3 with memory off. Memory helps follow-ups but can
   carry a topic too far.
-- Offline (no LLM), the system refuses only 59% of unanswerable questions.
+- Offline (no LLM), the system refuses 62 of 80 unanswerable questions.
 - The agent eval and RAGAS scores with Gemini, and a full optimizer run,
   are not yet recorded.
 - The section chunker currently reads `#` comment lines inside fenced code
@@ -273,14 +267,15 @@ success from 27% to 45%.
 
 ## 8. Likely interview questions
 
-- **What would you fix next?** Ranking for multi-hop questions. `diagnose`
-  shows 98% of the evidence reaches the candidate pool, so better retrieval
-  would add little; the top-5 cut loses 15 questions and retrieval loses 1.
-- **Which change mattered most?** Adding BM25 (recall@5 43% → 78%), then BGE
-  embeddings (86%). Reranking mainly improved ordering (MRR 0.70 → 0.81).
-- **Why not just a score threshold for refusing?** It refused 33% of
-  unanswerable questions on held-out data. The model's judgment over cited
-  context closed the gap.
+- **What would you fix next?** Look at the 17 queries that lost evidence
+  between the candidate pool and the final results. Multi-hop questions
+  need several passages to survive that cut.
+- **Which retrieval systems did you compare?** The fixed-window hashing
+  baseline reached 41.5% Recall@5 and the production stack reached
+  94.0% on the same 240 answerable questions.
+- **What is the cost of refusing?** Gemini with the guard declined
+  14 answerable questions out of 240. Report this with refusal accuracy.
+
 - **How do you know the citations are real?** Each citation must name a
   chunk retrieved for that question; anything else is removed and the
   model is re-asked once, then the answer falls back to direct quotes.
@@ -299,8 +294,8 @@ success from 27% to 45%.
 - **Hit@5:** share of questions with at least one relevant chunk in the
   top 5.
 - **MRR:** average of 1 / rank of the first relevant chunk.
-- **Citation support:** share of cited chunks that actually contain gold
-  evidence.
+- **Citation support:** per-question share of citations matching gold
+  evidence, averaged over answerable questions with refusals scoring zero.
 - **Answer F1:** token overlap between the answer and the reference answer.
 - **Refusal accuracy:** share of unanswerable questions declined.
 - **False-refusal rate:** share of answerable questions wrongly declined.
