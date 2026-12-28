@@ -71,3 +71,34 @@ def test_switching_gemini_models_at_the_same_width_is_a_mismatch(tmp_path: Path)
     ChromaStore(old, first)
     with pytest.raises(IndexMismatch):
         ChromaStore(new, second)
+
+
+def test_paged_reads_keep_every_visible_chunk_once(tmp_path: Path, monkeypatch):
+    from contextly.indexing import chroma
+    from contextly.indexing.filters import MetadataFilter
+
+    monkeypatch.setattr(chroma, "_READ_PAGE_SIZE", 2)
+    store = ChromaStore(_settings(tmp_path), HashEmbedder())
+    chunks = [
+        Chunk(str(i), f"text {i}", f"text {i}", {"source": "notes.md", "tenant_id": tenant})
+        for i, tenant in enumerate(("a", "b", "a", "a", "b", "a", "b"))
+    ]
+    store.upsert(chunks, store.embedder.embed_documents([chunk.text for chunk in chunks]))
+    get = store.collection.get
+    offsets = []
+
+    def bounded_get(**kwargs):
+        assert kwargs["limit"] == 2
+        assert kwargs["where"] == {"tenant_id": "a"}
+        offsets.append(kwargs["offset"])
+        return get(**kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.collection, "get", bounded_get)
+        hits = store.scan(MetadataFilter(tenant="a"))
+        assert sorted((hit.id, hit.text) for hit in hits) == [(str(i), f"text {i}") for i in (0, 2, 3, 5)]
+        assert store.list_sources(tenant="a")[0]["chunks"] == 4
+        assert offsets == [0, 2, 4] * 2
+    assert len(store.scan()) == 7
+    assert store.delete_source("notes.md", tenant="a") == 4
+    assert {hit.id for hit in store.scan()} == {"1", "4", "6"}

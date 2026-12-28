@@ -434,6 +434,12 @@ BM25, so it lies in `[0, 1]`. Chunks with no matching term are not returned.
 `sum(1 / (rrf_k + rank))` with `rrf_k = 60`, normalized so the top hit is 1.
 RRF needs no calibration between cosine and BM25 scales.
 
+Chroma reads chunk metadata in pages of 2,048 for BM25 scans, source lists
+and source deletion. Each page uses the same store-side filter. The existing
+write lock holds the collection steady across offsets. This bounds each
+database read while BM25 still keeps the matching pool in memory. See
+[INC-007](incidents/INC-007-chroma-scan.md).
+
 Each hit keeps the raw per-retriever values in `signals` (`dense`, `bm25`,
 `rrf`). The query log records them.
 
