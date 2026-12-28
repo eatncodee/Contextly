@@ -569,14 +569,15 @@ log works without Langfuse.
 ## Benchmark and quality gate
 
 `evals/k8s/` holds 147 Kubernetes concept pages (CC BY 4.0, pinned commit)
-and `golden.jsonl`, 160 questions: 128 answerable with verbatim
-`{source, quote}` evidence and 32 unanswerable (out-of-scope and
+and `golden.jsonl`, 200 questions, including 160 answerable with verbatim
+`{source, quote}` evidence and 40 unanswerable (out-of-scope and
 grep-verified near-misses). `contextly golden-check` proves every quote is
 an exact substring of its source.
 
 A retrieved chunk is relevant to an evidence quote when it has the same
-source and contains at least half of the quote's word 3-grams, so one golden
-set scores every chunker. `contextly bench PROFILE...` groups profiles by
+source (or a listed alternative) and matches a contiguous sequence of words
+from the corresponding quote. Quotes of up to eight words require a full
+match. Longer quotes require half the words, rounded up. `contextly bench PROFILE...` groups profiles by
 index configuration, ingests once per group into a TTL sandbox
 (`sandbox.py`: removed on exit or exception, swept after `ttl` if a process
 dies), and scores:
