@@ -33,23 +33,28 @@ are pooled. CI validates both datasets and gates Kubernetes quality.
 
 ## 3. Headline numbers
 
-The Gemini pipeline found at least one supporting passage in the top five
-for **230 of 240** answerable questions (95.8% Hit@5).
-It declined **80 of 80** unanswerable questions, including
-45 of 45 near-misses. It also declined **14 of 240**
-answerable questions (5.8%).
+On 320 questions across two independently indexed corpora, Contextly found
+supporting evidence in the top five for **230 of 240** answerable questions.
+It declined **all 80** unsupported questions, including 45 near-misses.
 
-| Corpus | Profile | Hit@5 | Recall@5 | MRR@5 | Citation support | Answer F1 | Correct refusals | False refusals |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Kubernetes | Fixed | 68/160 | 40.9% | 0.297 | 27.1% | 0.147 | 29/40 | 60/160 |
-| Kubernetes | Extractive | 151/160 | 91.6% | 0.864 | 49.1% | 0.199 | 26/40 | 21/160 |
-| Kubernetes | Gemini | 151/160 | 91.6% | 0.864 | 84.0% | 0.524 | 40/40 | 10/160 |
-| FastAPI | Fixed | 36/80 | 42.7% | 0.293 | 25.2% | 0.087 | 35/40 | 39/80 |
-| FastAPI | Extractive | 79/80 | 98.8% | 0.951 | 49.2% | 0.140 | 36/40 | 15/80 |
-| FastAPI | Gemini | 79/80 | 98.8% | 0.951 | 92.5% | 0.423 | 40/40 | 4/80 |
-| Both | Fixed | 104/240 | 41.5% | 0.296 | 26.5% | 0.127 | 64/80 | 99/240 |
-| Both | Extractive | 230/240 | 94.0% | 0.893 | 49.1% | 0.179 | 62/80 | 36/240 |
-| Both | Gemini | 230/240 | 94.0% | 0.893 | 86.8% | 0.491 | 80/80 | 14/240 |
+The baseline uses fixed windows, local hashing, dense retrieval and extractive
+answers. Production uses parent-child chunks, BGE-small + BM25, cross-encoder
+reranking and a citation-checked hosted generator. Both ran on the same questions.
+The offline production profile achieved the same retrieval scores.
+
+| Metric | Fixed windows | Production with hosted answers |
+| --- | ---: | ---: |
+| Recall@5 | 41.53% | **93.96%** |
+| Hit@5 | 43.33% | **95.83%** |
+| MRR@5 | 0.296 | **0.893** |
+| Citation support | 26.46% | **86.81%** |
+| Correct refusals | 64/80 | **80/80** |
+| False refusal rate | 41.25% | **5.83%** |
+
+On the 159 unchanged Kubernetes questions, retrieval scores held steady
+and citation support rose from 80.73% to 81.90%. See the
+[question analysis](../results/README.md#question-analysis) for the matched
+scores and the breakdown of refusals by evidence availability.
 
 Source data and scoring rules are in the [benchmark report](../results/README.md).
 The [combined metrics](../results/combined.json) include the stage counts.
