@@ -55,3 +55,20 @@ def test_stable_split_never_moves_an_item_when_the_set_grows():
     assert 30 <= len(test) <= 70
     reordered, _ = stable_split([item(i) for i in reversed(range(200))])
     assert [i.id for i in reordered] == [i.id for i in dev]
+
+
+@pytest.mark.parametrize("dataset", ["k8s", "fastapi"])
+def test_documentation_benchmarks_cover_every_page(dataset: str):
+    root = Path(__file__).resolve().parents[2] / "evals" / dataset
+    items = load_golden(root / "golden.jsonl")
+    corpus = root / "corpus"
+    pages = {path.relative_to(corpus).as_posix() for path in corpus.rglob("*.md")}
+    assert pages == {e.source for item in items for e in item.evidence}
+    questions = {" ".join(item.question.casefold().split()) for item in items}
+    assert "" not in questions and len(questions) == len(items)
+    assert {item.category for item in items if not item.answerable} == {"near-miss", "out-of-scope"}
+    for item in items:
+        if not item.answerable:
+            assert not item.answer and not item.evidence, item.id
+        for source in item.evidence:
+            assert all(option.quote.strip() for option in (source, *source.alternatives)), item.id

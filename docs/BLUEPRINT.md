@@ -569,14 +569,28 @@ log works without Langfuse.
 ## Benchmark and quality gate
 
 `evals/k8s/` holds 147 Kubernetes concept pages (CC BY 4.0, pinned commit)
-and `golden.jsonl`, 160 questions: 128 answerable with verbatim
-`{source, quote}` evidence and 32 unanswerable (out-of-scope and
+and `golden.jsonl`, 200 questions, including 160 answerable with verbatim
+`{source, quote}` evidence and 40 unanswerable (out-of-scope and
 grep-verified near-misses). `contextly golden-check` proves every quote is
 an exact substring of its source.
 
+The second benchmark uses 64 [FastAPI pages](../evals/fastapi/SOURCE.md)
+and 120 questions, 80 answerable and 40 unanswerable. Each of the 211
+pages across the two corpora supplies primary evidence. Both datasets run
+through `golden-check` in CI. Each corpus has its own index and ledger.
+The combined benchmark pools per-question scores across these two runs.
+The December 28 run found evidence for 230 of 240 answerable questions at
+rank five or better (95.8% Hit@5, 94.0% Recall@5). With Gemini 3.5 Flash
+Lite and the citation guard, the system declined 80 of 80 unsupported
+questions and 14 of 240 supported ones. The offline production profile
+declined 62 of 80 unsupported questions and 36 of 240 supported ones.
+
 A retrieved chunk is relevant to an evidence quote when it has the same
-source and contains at least half of the quote's word 3-grams, so one golden
-set scores every chunker. `contextly bench PROFILE...` groups profiles by
+source (or a listed alternative) and matches a contiguous sequence of words
+from the corresponding quote. Quotes of up to eight words require a full
+match. Longer quotes require half the words, rounded up.
+
+`contextly bench PROFILE...` groups profiles by
 index configuration, ingests once per group into a TTL sandbox
 (`sandbox.py`: removed on exit or exception, swept after `ttl` if a process
 dies), and scores:
@@ -591,17 +605,25 @@ dies), and scores:
 | faithfulness | Answer sentences whose content words mostly appear in one retrieved chunk |
 | refusal_accuracy | Unanswerable questions refused |
 | false_refusal_rate | Answerable questions refused |
-| quality | Mean of recall@k, MRR, citation_support × (1 − false_refusal_rate), answer_f1, refusal_accuracy |
+| quality | Mean of recall@k, MRR, citation_support, answer_f1, refusal_accuracy |
 
 Metrics never use the pipeline's own embedder, so profiles are comparable.
-Results upsert `results/ledger.json` (with commit and dataset fingerprint)
-and `results/RESULTS.md`. Per-item details and failure lists
+The default Kubernetes run updates `results/ledger.json` and
+`results/RESULTS.md`. FastAPI runs pass `--ledger results/fastapi/ledger.json`
+because a profile name identifies one row in a ledger. Each row records the
+commit and dataset fingerprint. Local per-item details and failure lists
 (`retrieval_miss`, `false_refusal`, `hallucinated_answer`,
-`unsupported_citation`) go to `results/runs/`. Each item also records the
+`unsupported_citation`) go to `runs/` next to the ledger. Each item also records the
 generation `guard` outcome (`ok`, `retried`, `fallback`, `degraded:<error>`,
 or `abstained:<policy>`).
 
-`contextly gate` runs `profiles/ci.toml` and compares it with
+`scripts/summarize_benchmarks.py` checks matching profile hashes, labels,
+dataset fingerprints and metrics before recomputing pooled scores in
+`results/combined.json`. See [benchmark results](../results/README.md) for
+both corpora and the [earlier run](../results/archive/k8s-160/README.md)
+for the original threshold calibration.
+
+`contextly gate` runs `profiles/ci.toml` on Kubernetes and compares it with
 `results/baseline.json`. Higher-is-better metrics may not drop, and
 `false_refusal_rate` / `error_rate` may not rise, by more than `--tolerance`
 (0.02). CI runs the gate on every pull request, fails the build on a

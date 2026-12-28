@@ -48,7 +48,7 @@ implementation per port, plus its parameters.
 | --- | --- | --- |
 | 0 | Foundation: lint/type/test gates, CI, docs | done |
 | 1 | Stage ports, registries, TOML profiles, versioned prompts | done |
-| 2 | Kubernetes docs corpus and golden set: answerable and unanswerable questions with verbatim evidence quotes | done |
+| 2 | Kubernetes and FastAPI benchmarks with evidence-backed questions and refusal cases | done |
 | 3 | Eval harness: recall@k, precision@k, MRR, nDCG, citation validity, refusal accuracy, faithfulness, correctness. Ledger and baseline | done |
 | 4 | Strategy ladder: chunkers × retrievers × rerankers × query transforms, every row recorded | done |
 | 5 | Answer integrity: citation verification, re-ask then extractive fallback, refusal threshold, injection fencing | done |

@@ -2,17 +2,17 @@
 
 [Source available for noncommercial use](#license)
 
-A production RAG system that answers from a document corpus with a citation
-for every claim, and says **no** when the documents do not contain the
-answer. Every stage is a swappable implementation behind a port, every
-upgrade is measured on a verified golden set, and a pull request that lowers
-the numbers fails CI.
+Contextly retrieves passages from your documents, checks citations against
+the retrieved text and declines questions when it finds insufficient support.
+Each stage has a swappable implementation. CI compares the offline pipeline
+against a recorded benchmark on every pull request.
 
 - **Cite or decline.** Citations are verified against the chunks that were
   actually retrieved; an answer that fails is retried once and then replaced
-  by a quote-only answer. Unanswerable questions get one fixed refusal sentence.
-- **Measured, not claimed.** 147 Kubernetes docs pages, 160 golden questions
-  (32 deliberately unanswerable), evidence checked verbatim in CI.
+  by a quote-only answer. A refusal uses one fixed sentence and no citations.
+- **Benchmark coverage.** 320 questions across 147 Kubernetes and 64 FastAPI
+  pages, including 80 deliberately unanswerable cases. CI verifies every
+  evidence quote and checks that all 211 pages have coverage.
 - **Production concerns built in.** Tenant isolation in the vector store
   filter, API keys, rate limits, per-request token and cost budgets, retries
   with jitter, a circuit breaker, TTL sandboxes for eval runs, structured JSON
@@ -31,22 +31,20 @@ the numbers fails CI.
 
 ## Results
 
-Measured on `evals/k8s` (160 questions, 32 unanswerable, top-5). The ladder
-rows (`01`–`14`) use the offline extractive generator, so they reproduce
-without an API key; each changes one thing from the previous-numbered row
-(the table is sorted by quality).
-`production` is the best ladder stack plus a score threshold for refusing;
-`production-gemini` is the same stack with Gemini (`gemini-2.5-flash`)
-writing the answers through the citation guard. Full table:
-[`results/RESULTS.md`](results/RESULTS.md).
+The Gemini pipeline found at least one supporting passage in the top five
+for **230 of 240** answerable questions (95.8% Hit@5).
+It declined **80 of 80** unanswerable questions, including all 45 near-misses.
+It also declined **14 of 240** answerable questions (5.8%).
 
-**With Gemini writing answers, quality goes from 0.608 to 0.821.** All 32
-unanswerable questions are declined (near-misses included) at a 7.8%
-false-refusal rate, citation support rises from 0.48 to 0.81, and answer F1
-from 0.20 to 0.54. Of 160 replies, 127 were accepted on the first try (cited
-answers, or the model's own refusal), 7 after one citation re-ask, 1 fell
-back to quoting, 1 degraded after retries, and 24 were refused by the score
-threshold before generation (per-item `guard` in the run file).
+Across two independently indexed corpora, **Recall@5 rose from 41.5% to 94.0%** between the fixed-window hashing baseline and
+BGE-small + BM25 with cross-encoder reranking and parent-child chunks.
+This compares two complete retrieval pipelines on the same questions.
+The hosted profile uses Gemini 3.5 Flash Lite with the citation guard.
+The offline production profile uses extractive answers.
+
+[Full results and reproduction steps](results/README.md) ·
+[Kubernetes](results/RESULTS.md) · [FastAPI](results/fastapi/RESULTS.md) ·
+[Combined metrics](results/combined.json)
 
 | Cited answer | Refusal |
 | --- | --- |
@@ -54,24 +52,17 @@ threshold before generation (per-item `guard` in the run file).
 
 <!-- RESULTS:START -->
 
-| Profile | Pipeline | Chunks | Quality | Hit@5 | Recall@5 | MRR | nDCG@5 | Cite support | Answer F1 | Refusal acc | Near-miss refusal | False refusal | Errors | p50 ms |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `production-gemini` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · gemini | 4872 | 0.821 | 0.938 | 0.902 | 0.862 | 0.864 | 0.807 | 0.535 | 1.000 | 1.000 | 0.078 | 0.000 | 4143 |
-| `production` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · extractive | 4872 | 0.608 | 0.938 | 0.902 | 0.862 | 0.864 | 0.479 | 0.201 | 0.594 | 0.188 | 0.133 | 0.000 | 1397 |
-| `12-parent-child` | fastembed/BAAI/bge-small-en-v1.5 · parent-child · hybrid · cross-encoder · extractive | 4872 | 0.574 | 0.938 | 0.902 | 0.862 | 0.864 | 0.491 | 0.207 | 0.406 | 0.062 | 0.102 | 0.000 | 1493 |
-| `10-recursive` | fastembed/BAAI/bge-small-en-v1.5 · recursive · hybrid · cross-encoder · extractive | 2587 | 0.553 | 0.922 | 0.898 | 0.800 | 0.817 | 0.392 | 0.205 | 0.469 | 0.188 | 0.148 | 0.000 | 4180 |
-| `09-cross-encoder-k40` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · cross-encoder · extractive | 3011 | 0.551 | 0.914 | 0.894 | 0.812 | 0.828 | 0.365 | 0.213 | 0.469 | 0.188 | 0.133 | 0.000 | 2220 |
-| `08-cross-encoder` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · cross-encoder · extractive | 3011 | 0.549 | 0.914 | 0.891 | 0.814 | 0.826 | 0.359 | 0.210 | 0.469 | 0.188 | 0.141 | 0.000 | 1073 |
-| `14-multi-query` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · cross-encoder · extractive | 3011 | 0.542 | 0.914 | 0.891 | 0.806 | 0.822 | 0.365 | 0.214 | 0.438 | 0.125 | 0.133 | 0.000 | 2916 |
-| `13-section-small` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · cross-encoder · extractive | 4369 | 0.542 | 0.906 | 0.852 | 0.771 | 0.775 | 0.333 | 0.221 | 0.531 | 0.250 | 0.148 | 0.000 | 1917 |
-| `11-semantic` | fastembed/BAAI/bge-small-en-v1.5 · semantic · hybrid · cross-encoder · extractive | 3417 | 0.537 | 0.930 | 0.880 | 0.766 | 0.786 | 0.361 | 0.209 | 0.469 | 0.188 | 0.141 | 0.000 | 2418 |
-| `05-bge-dense` | fastembed/BAAI/bge-small-en-v1.5 · section · dense · none · extractive | 3011 | 0.528 | 0.883 | 0.863 | 0.690 | 0.735 | 0.398 | 0.221 | 0.469 | 0.125 | 0.195 | 0.000 | 17 |
-| `07-heuristic-rerank` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · hybrid · extractive | 3011 | 0.509 | 0.852 | 0.828 | 0.692 | 0.726 | 0.370 | 0.215 | 0.438 | 0.125 | 0.133 | 0.000 | 42 |
-| `06-bge-hybrid` | fastembed/BAAI/bge-small-en-v1.5 · section · hybrid · none · extractive | 3011 | 0.508 | 0.859 | 0.836 | 0.699 | 0.737 | 0.355 | 0.212 | 0.438 | 0.125 | 0.133 | 0.000 | 32 |
-| `04-bm25` | local-hash · section · bm25 · none · extractive | 3011 | 0.476 | 0.797 | 0.777 | 0.659 | 0.686 | 0.337 | 0.199 | 0.406 | 0.062 | 0.117 | 0.000 | 10 |
-| `02-overlap` | local-hash · fixed-overlap · dense · none · extractive | 2225 | 0.357 | 0.461 | 0.427 | 0.312 | 0.333 | 0.251 | 0.139 | 0.656 | 0.375 | 0.367 | 0.000 | 5 |
-| `03-section` | local-hash · section · dense · none · extractive | 3011 | 0.355 | 0.453 | 0.434 | 0.311 | 0.340 | 0.253 | 0.152 | 0.625 | 0.312 | 0.344 | 0.000 | 5 |
-| `01-fixed` | local-hash · fixed · dense · none · extractive | 1915 | 0.349 | 0.422 | 0.402 | 0.285 | 0.319 | 0.259 | 0.143 | 0.656 | 0.438 | 0.367 | 0.000 | 5 |
+| Corpus | Profile | Hit@5 | Recall@5 | MRR@5 | Citation support | Answer F1 | Correct refusals | False refusals |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Kubernetes | Fixed | 68/160 | 40.9% | 0.297 | 27.1% | 0.147 | 29/40 | 60/160 |
+| Kubernetes | Extractive | 151/160 | 91.6% | 0.864 | 49.1% | 0.199 | 26/40 | 21/160 |
+| Kubernetes | Gemini | 151/160 | 91.6% | 0.864 | 84.0% | 0.524 | 40/40 | 10/160 |
+| FastAPI | Fixed | 36/80 | 42.7% | 0.293 | 25.2% | 0.087 | 35/40 | 39/80 |
+| FastAPI | Extractive | 79/80 | 98.8% | 0.951 | 49.2% | 0.140 | 36/40 | 15/80 |
+| FastAPI | Gemini | 79/80 | 98.8% | 0.951 | 92.5% | 0.423 | 40/40 | 4/80 |
+| Both | Fixed | 104/240 | 41.5% | 0.296 | 26.5% | 0.127 | 64/80 | 99/240 |
+| Both | Extractive | 230/240 | 94.0% | 0.893 | 49.1% | 0.179 | 62/80 | 36/240 |
+| Both | Gemini | 230/240 | 94.0% | 0.893 | 86.8% | 0.491 | 80/80 | 14/240 |
 
 <!-- RESULTS:END -->
 
@@ -130,19 +121,20 @@ candidate_k = 40
 
 ```bash
 uv sync --extra local --extra agent                            # add --extra monitoring for RAGAS + Langfuse
-uv run contextly golden-check                                  # verify the eval set
-uv run contextly --profile profiles/production.toml ingest evals/k8s/corpus
-uv run contextly --profile profiles/production.toml query "What does a DaemonSet guarantee?"
-uv run contextly ask "What is a PodDisruptionBudget? How does it differ from a StatefulSet's maxUnavailable?"
-uv run contextly bench profiles/ladder/*.toml                  # reproduce the results table
-uv run contextly diagnose results/runs/09-cross-encoder-k40.json # where questions are lost
-uv run contextly optimize                                      # search configs, verify on held-out items
-uv run contextly mine-logs $QUERY_LOG_PATH                     # production gaps -> review queue
-uv run contextly serve                                         # HTTP API + chat page on :8000
+uv run --no-sync contextly golden-check                         # Kubernetes
+uv run --no-sync contextly golden-check --corpus evals/fastapi/corpus --golden evals/fastapi/golden.jsonl
+uv run --no-sync contextly --profile profiles/production.toml ingest evals/k8s/corpus
+uv run --no-sync contextly --profile profiles/production.toml query "What does a DaemonSet guarantee?"
+uv run --no-sync contextly ask "What is a PodDisruptionBudget? How does it differ from a StatefulSet's maxUnavailable?"
+uv run --no-sync contextly bench profiles/production.toml       # offline Kubernetes benchmark
+uv run --no-sync contextly diagnose results/runs/production.json # where questions are lost
+uv run --no-sync contextly optimize                                      # search configs, verify on held-out items
+uv run --no-sync contextly mine-logs $QUERY_LOG_PATH                     # production gaps -> review queue
+uv run --no-sync contextly serve                                         # HTTP API + chat page on :8000
 ```
 
 Model-written answers: copy `.env.example` to `.env`, set `GEMINI_API_KEY`,
-and use `--profile profiles/production-gemini.toml`. Set `LANGFUSE_PUBLIC_KEY`
+and use `--profile profiles/production-gemini-35-lite.toml`. Set `LANGFUSE_PUBLIC_KEY`
 and `LANGFUSE_SECRET_KEY` to export a trace per query. Everything else runs
 offline. `docker compose up` runs the API, two
 ingest workers, Redis, and Postgres + pgvector. Uploads answer 202 at once and are indexed
@@ -153,20 +145,18 @@ re-syncs and drops the extras.
 
 ## Engineering notes
 
-- **Evidence-based relevance.** Gold labels are verbatim quotes, not chunk ids,
-  so the same 160 questions score every chunker; a chunk is relevant when it
-  holds half the quote's word 3-grams from the same source.
+- **Evidence-based relevance.** A matching passage must come from a labeled
+  source and contain a contiguous run of the evidence words. Quotes up to
+  eight words require a full match. Longer quotes require half, rounded up.
 - **The citation fabrication bug** ([INC-003](docs/incidents/INC-003-fabricated-citations.md)).
   The original generator stamped the top chunk's label on uncited model
   sentences, giving hallucinations real-looking sources. Now: verify,
   re-ask once, fall back to quoting.
-- **Refusal needs the model; a score threshold alone is not enough.**
-  `contextly calibrate` replays a recorded run at every score threshold and
-  picks the best balance on a dev split. That threshold does not hold up on
-  the held-out split (refusal accuracy 0.33,
-  [`results/calibration.json`](results/calibration.json)). Offline, the
-  extractive generator refuses 59% of unanswerable questions; with Gemini
-  reading the context behind the same threshold, it refuses all 32.
+- **Refusal trade-off.** Both production profiles use a 0.725 score threshold
+  selected on the [earlier Kubernetes set](results/archive/k8s-160/README.md).
+  The offline pipeline declined 62/80 unsupported questions. Gemini with the
+  citation guard declined 80/80. The full benchmark includes the original
+  calibration questions.
 - **Failures degrade, they do not crash.** Over-budget requests never reach
   the model; transient errors retry with jitter; a tripped breaker fails fast;
   every path ends in a cited extractive answer or the refusal.
@@ -176,8 +166,9 @@ re-syncs and drops the extras.
 
 ## Status and known limits
 
-- Offline, the extractive generator refuses only 59% of unanswerable
-  questions; Gemini closes that gap (see Results).
+- Gemini with the guard failed to cite all the available evidence on
+  9 questions where generation was the first stage to lose evidence.
+  See [the stage breakdown](results/combined.json).
 - The section chunker parses `#` comment lines inside fenced code blocks as
   headings, so some citation paths read like `* * * * *`. Fix and re-bench
   are queued.
@@ -191,10 +182,10 @@ Design record: [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) · Roadmap:
 ## Checks
 
 ```bash
-uv run ruff check src tests scripts
-uv run mypy
-uv run pytest
-uv run contextly gate
+uv run --no-sync ruff check src tests scripts
+uv run --no-sync mypy
+uv run --no-sync pytest
+uv run --no-sync contextly gate
 ```
 
 CI runs lint, types, tests, golden-set integrity, the quality gate, and a
@@ -214,4 +205,6 @@ See the [last MIT revision](https://github.com/eatncodee/Contextly/tree/8bb25c54
 
 The Kubernetes documentation corpus remains © The Kubernetes Authors,
 licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-See [corpus sources and changes](evals/k8s/SOURCE.md).
+See [Kubernetes sources and changes](evals/k8s/SOURCE.md).
+The [FastAPI documentation snapshot](evals/fastapi/SOURCE.md) remains
+© Sebastián Ramírez under the [MIT license](evals/fastapi/LICENSE).
