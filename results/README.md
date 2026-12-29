@@ -6,6 +6,21 @@ It declined **80 of 80** unanswerable questions, including
 45 of 45 near-misses. It also declined **14 of 240**
 answerable questions (5.8%).
 
+## Baseline and production
+
+| Metric | Fixed windows | Production with hosted answers |
+| --- | ---: | ---: |
+| Recall@5 | 41.53% | **93.96%** |
+| Hit@5 | 43.33% | **95.83%** |
+| MRR@5 | 0.296 | **0.893** |
+| Citation support | 26.46% | **86.81%** |
+| Correct refusals | 64/80 | **80/80** |
+| False refusal rate | 41.25% | **5.83%** |
+
+These scores compare the fixed baseline and the hosted production pipeline
+on the same 320 questions. Ten profiles across two corpora produced 3,200
+question results. The [combined metrics](combined.json) include every profile.
+
 ## Dataset and scoring
 
 | Independent index | Pages | Answerable | Near-miss | Out of scope | Total |
@@ -47,7 +62,37 @@ chunks and the original 0.725 refusal threshold. The Gemini profile uses
   questions. Near-misses ask for missing details about topics present in the
   corpus. The other 35 ask for external information.
 * Timings include concurrent workloads and, for hosted runs, pacing. Use the
-  latency columns only to describe these runs.
+  latency columns only to describe these runs. See the separate
+  [performance benchmark](performance/README.md) for latency by stage,
+  search throughput and memory at three index sizes.
+
+## Question analysis
+
+The original and expanded Kubernetes sets share 159 unchanged questions.
+We matched complete question records, excluding the replaced duplicate
+`C-U01`. Both runs used the same 147 pages. The generator changed from
+Gemini 2.5 Flash to 3.5 Flash Lite. The comparison describes two runs and
+does not isolate the effect of the model.
+
+| Shared questions | Previous | Current |
+| --- | ---: | ---: |
+| Hit@5 | 120/128 | 120/128 |
+| Recall@5 | 90.23% | 90.23% |
+| Citation support | 80.73% | 81.90% |
+| Answer F1 | 0.5349 | 0.5411 |
+| Correct refusals | 31/31 | 31/31 |
+| False refusals | 10/128 | 9/128 |
+
+Across the full benchmark, 221 of 240 answerable questions had all required
+evidence in the top five, nine had partial evidence and ten had none.
+Of the 14 answerable questions that received a refusal, nine had at least
+one matching passage in the top five and five had none. These groups overlap
+with the retrieval counts. A partial match may still leave a question unanswered.
+
+The [per-question scores](question-scores.csv) include current results for
+all 320 questions and prior scores for the 159 matches. Filter on
+`answerable = 1` for retrieval, citation support and F1. A blank
+`prior_refused` marks a question outside the matched set.
 
 ## Gemini request accounting
 

@@ -23,6 +23,7 @@ from contextly.indexing.filters import MetadataFilter
 # Chroma has no transactions, so every write in this process takes one lock.
 # Several processes writing one Chroma directory is not supported; use pgvector.
 _WRITES = threading.RLock()
+_READ_PAGE_SIZE = 2048
 
 
 @dataclass
@@ -143,6 +144,21 @@ class ChromaStore:
     def count(self) -> int:
         return int(self.collection.count())
 
+    def _records(self, where: dict | None, *, documents: bool = False) -> Iterator[tuple[str, dict, str]]:
+        # Unbounded metadata reads can exceed SQLite's variable limit in Chroma.
+        # Keep offsets stable while an upload or delete waits to change the collection.
+        include = ["metadatas", "documents"] if documents else ["metadatas"]
+        with _WRITES:
+            offset = 0
+            while True:
+                page = self.collection.get(where=where, include=include, limit=_READ_PAGE_SIZE, offset=offset)
+                ids = page["ids"]
+                texts = page["documents"] if documents else [""] * len(ids)
+                yield from zip(ids, page["metadatas"], texts, strict=True)
+                if len(ids) < _READ_PAGE_SIZE:
+                    return
+                offset += len(ids)
+
     def list_sources(
         self, tenant: str | None = None, groups: tuple[str, ...] | None = None
     ) -> list[dict[str, str | int]]:
@@ -150,9 +166,8 @@ class ChromaStore:
         if self.count() == 0:
             return []
         where = MetadataFilter(tenant=tenant, groups=groups).to_where()
-        result = self.collection.get(where=where, include=["metadatas"])
         grouped: dict[str, dict[str, str | int]] = {}
-        for meta in result.get("metadatas") or []:
+        for _, meta, _ in self._records(where):
             if not meta:
                 continue
             source = str(meta.get("source") or "unknown")
@@ -177,13 +192,14 @@ class ChromaStore:
             raise ValueError("chunks and embeddings must be the same length")
         if not chunks:
             return
-        self.collection.upsert(
-            ids=[chunk.id for chunk in chunks],
-            documents=[chunk.text for chunk in chunks],
-            metadatas=[chunk.metadata for chunk in chunks],
-            embeddings=embeddings,
-        )
-        self._bump()
+        with _WRITES:
+            self.collection.upsert(
+                ids=[chunk.id for chunk in chunks],
+                documents=[chunk.text for chunk in chunks],
+                metadatas=[chunk.metadata for chunk in chunks],
+                embeddings=embeddings,
+            )
+            self._bump()
 
     def delete_source(
         self, source: str, tenant: str | None = None, groups: tuple[str, ...] | None = None
@@ -194,9 +210,8 @@ class ChromaStore:
         version = self.next_version()
         where = MetadataFilter(source=source, tenant=tenant, groups=groups).to_where()
         with _WRITES:
-            existing = self.collection.get(where=where, include=["metadatas"])
             doomed: dict[str, str] = {}
-            for chunk_id, meta in zip(existing.get("ids") or [], existing.get("metadatas") or [], strict=True):
+            for chunk_id, meta, _ in self._records(where):
                 owner = str((meta or {}).get("tenant_id") or "")
                 current = self._ledger.sources.get((owner, source))
                 if current is None or current.version <= version:
@@ -268,18 +283,19 @@ class ChromaStore:
 
     def reset(self) -> Path:
         """Delete the on-disk Chroma directory. The next call reopens an empty HNSW index."""
-        path = Path(self.settings.chroma_path)
-        # The whole directory goes, so every collection in it does too.
-        for (directory, _), ledger in list(_LEDGERS.items()):
-            if directory == path.resolve():
-                ledger.sources.clear()
-        self._client = None
-        self._collection = None
-        _release_chroma_clients()
-        if path.exists():
-            shutil.rmtree(path)
-        self._bump()
-        return path
+        with _WRITES:
+            path = Path(self.settings.chroma_path)
+            # The whole directory goes, so every collection in it does too.
+            for (directory, _), ledger in list(_LEDGERS.items()):
+                if directory == path.resolve():
+                    ledger.sources.clear()
+            self._client = None
+            self._collection = None
+            _release_chroma_clients()
+            if path.exists():
+                shutil.rmtree(path)
+            self._bump()
+            return path
 
     def search(
         self,
@@ -319,18 +335,9 @@ class ChromaStore:
 
     def scan(self, filters: MetadataFilter | None = None) -> list[RetrievedChunk]:
         where = filters.to_where() if filters else None
-        result = self.collection.get(where=where, include=["documents", "metadatas"])
-        ids = result.get("ids") or []
-        documents = result.get("documents") or []
-        metadatas = result.get("metadatas") or []
         return [
-            RetrievedChunk(
-                id=chunk_id,
-                text=documents[index] or "",
-                metadata=dict(metadatas[index] or {}),
-                score=0.0,
-            )
-            for index, chunk_id in enumerate(ids)
+            RetrievedChunk(id=chunk_id, text=text or "", metadata=dict(meta or {}), score=0.0)
+            for chunk_id, meta, text in self._records(where, documents=True)
         ]
 
 
