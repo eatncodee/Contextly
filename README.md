@@ -1,21 +1,33 @@
 # Contextly
 
-[Source available for noncommercial use](#license)
+**Ask your documents a question. Get an answer with checked sources, or an
+honest "not in these documents".**
 
-Contextly retrieves passages from your documents, checks citations against
-the retrieved text and declines questions when it finds insufficient support.
+A document chatbot can sound sure even when the documents don't hold the
+answer. Contextly checks every citation against the text it retrieved, and
+declines when the support isn't there. It declined all 80 benchmark questions that had no answer.
+
+| Cited answer | Refusal |
+| --- | --- |
+| ![A cited answer](docs/images/chat-cited-answer.png) | ![The refusal sentence](docs/images/chat-refusal.png) |
+
+| On 320 questions | Simple baseline | Contextly, hosted answers |
+| --- | ---: | ---: |
+| Unanswerable questions declined | 64 of 80 | **80 of 80** |
+| Answerable questions wrongly declined | 99 of 240 | **14 of 240** |
+| Supporting evidence in the top five | 104 of 240 | **230 of 240** |
+| Citations that hold the labeled evidence | 26.5% | **86.8%** |
+
+Uploads reply in **39 ms** at worst, down from 35.6 s, and **0 of 200** were
+lost while workers were killed at random.
+
+**[Everything in one place](docs/PROJECT.md)**: every feature, every number,
+what improved and by how much, and the limits.
+
+## What it does
+
 Each stage has a swappable implementation. CI compares the offline pipeline
 against a recorded benchmark on every pull request.
-
-**[Everything in one place](docs/PROJECT.md): all features, all numbers, what
-improved and by how much, and the limits.**
-
-- **80 of 80** unsupported questions declined, with 5.8% of answerable ones
-  wrongly declined (hosted answers)
-- Evidence in the top five for **95.8%** of answerable questions, up from 43.3%
-  with a simple baseline
-- **0 of 200** uploads lost while workers were killed at random
-- Slowest upload reply **39 ms**, down from 35.6 s
 
 - **Cite or decline.** Citations are verified against the chunks that were
   actually retrieved; an answer that fails is retried once and then replaced
@@ -76,10 +88,6 @@ and how evidence availability affected refusals.
 [Full results and reproduction steps](results/README.md) ·
 [Kubernetes](results/RESULTS.md) · [FastAPI](results/fastapi/RESULTS.md) ·
 [Combined metrics](results/combined.json)
-
-| Cited answer | Refusal |
-| --- | --- |
-| ![A cited answer](docs/images/chat-cited-answer.png) | ![The refusal sentence](docs/images/chat-refusal.png) |
 
 ### Query latency and scale
 
