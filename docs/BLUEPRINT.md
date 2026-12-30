@@ -104,11 +104,11 @@ outside a registry branches on a strategy name.
 
 | Stage | Setting | Registered |
 | --- | --- | --- |
-| Embedder | `embedding_provider` | `local-hash`, `gemini` |
+| Embedder | `embedding_provider` | `local-hash`, `fastembed`, `gemini` |
 | Chunker | `chunker` | `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, `agentic` |
 | Retriever | `retriever` | `dense`, `bm25`, `hybrid` |
 | Query rewrite | `query_rewrite` | `off`, `heuristic`, `gemini` |
-| Reranker | `reranker` | `hybrid`, `none` |
+| Reranker | `reranker` | `cross-encoder`, `hybrid`, `none` |
 | Generator | `generator` | `auto`, `extractive`, `gemini` |
 
 `contextly components` prints the live list. A **profile** is a TOML file in
@@ -467,8 +467,9 @@ the query's content words appear in it. Stopwords do not count. The
 `[section path]` prefix is removed before that check.
 
 `none` keeps the retriever's order and truncates to `top_k`. It is the
-baseline the other rerankers are measured against. There is no
-cross-encoder yet.
+baseline the other rerankers are measured against. `cross-encoder` scores each
+question and passage together with a local ONNX model. The production and CI
+profiles use it over 40 candidates.
 
 ### Generator
 
@@ -769,9 +770,9 @@ the latter with memory on and ablated, into `results/agent.json`.
 
 ## Deployment
 
-`Dockerfile` builds a slim, non-root image with the `local` and `agent`
-extras and a health check. `compose.yaml` runs it against
-`pgvector/pgvector:pg17` with `profiles/production.toml`. CI builds the
+`Dockerfile` builds a slim, non-root image with the `local`, `agent`,
+and `queue` extras and a health check. `compose.yaml` runs the API and two
+workers with Redis and `pgvector/pgvector:pg17`, using `profiles/production.toml`. CI builds the
 image and smoke-tests `/health` on every pull request.
 
 ## Package layout
@@ -793,7 +794,7 @@ gate.py         CI regression gate against the committed baseline.
 agent/          LangGraph research agent, planner, SQLite memory, agent eval.
 security.py     Principals, API keys, tenant scoping.
 sandbox.py      Disposable index environments with a TTL.
-jobs/           Upload jobs: records and queue port, the runner, the local queue.
+jobs/           Upload jobs: records and queue port, the runner, the local and Redis queues.
 logs.py         Structured events, log context, redaction.
 resilience.py   Retry, circuit breaker, budget, token bucket.
     |
@@ -850,7 +851,8 @@ contains a heading the chunker can see.
 2. The local embedder is hashed n-grams, not a silent call to a hosted model.
    Quality is lower than Gemini. The collection records which one was used.
 3. Reranking defaults to the hybrid scorer. `none` exists as the measured
-   baseline. A cross-encoder is adopted only if the eval ledger shows it wins.
+   baseline. The cross-encoder won on the eval ledger, so the production profile
+   uses it.
 4. The voice assistant's fixed 1000-character window is not the section
    chunker. `section` stays the code default at 800 characters with 120
    characters of overlap inside a section. The process default is `fixed`
