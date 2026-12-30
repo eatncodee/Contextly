@@ -7,6 +7,16 @@ the retrieved text and declines questions when it finds insufficient support.
 Each stage has a swappable implementation. CI compares the offline pipeline
 against a recorded benchmark on every pull request.
 
+**[Everything in one place](docs/PROJECT.md): all features, all numbers, what
+improved and by how much, and the limits.**
+
+- **80 of 80** unsupported questions declined, with 5.8% of answerable ones
+  wrongly declined (hosted answers)
+- Evidence in the top five for **95.8%** of answerable questions, up from 43.3%
+  with a simple baseline
+- **0 of 200** uploads lost while workers were killed at random
+- Slowest upload reply **39 ms**, down from 35.6 s
+
 - **Cite or decline.** Citations are verified against the chunks that were
   actually retrieved; an answer that fails is retried once and then replaced
   by a quote-only answer. A refusal uses one fixed sentence and no citations.
@@ -16,9 +26,12 @@ against a recorded benchmark on every pull request.
 - **Production concerns built in.** Tenant isolation in the vector store
   filter, API keys, rate limits, per-request token and cost budgets, retries
   with jitter, a circuit breaker, TTL sandboxes for eval runs, structured JSON
-  logs that carry a request ID and never contain user content, opt-in query
-  audit logs (`QUERY_LOG_PATH`) with optional Langfuse traces, and a
-  regression gate in CI.
+  logs that carry a request ID and never contain user content, query audit
+  logs (off unless `QUERY_LOG_PATH` is set, on in the Docker image) with
+  optional Langfuse traces, and a regression gate in CI.
+- **Background uploads.** Uploads run as jobs, in the server or in Redis
+  workers. On Postgres a document is replaced in one transaction, and the
+  newest upload wins whatever order jobs finish in.
 - **Autopilot.** It says *where* each question is lost (retrieval, rerank,
   refusal, citation), can search 162 pipeline configurations with
   successive halving on a dev split and report the winner on held-out
@@ -26,8 +39,10 @@ against a recorded benchmark on every pull request.
   the golden set.
 - **Agent with memory.** A LangGraph research agent that splits compound
   questions, resolves follow-ups from durable SQLite memory, and declines the
-  parts the documents do not cover. Memory lifts follow-up success from 0.27
-  to 0.45 in an ablation ([`results/agent.json`](results/agent.json)).
+  parts the documents do not cover. In a small offline test, memory
+  raised successful follow-ups from 3 to 5 of 11, but also led to one more
+  wrong answer among 3 it should have declined
+  ([`results/agent.json`](results/agent.json)).
 
 ## Results
 
@@ -175,8 +190,8 @@ re-syncs and drops the extras.
 - **Failures degrade, they do not crash.** Over-budget requests never reach
   the model; transient errors retry with jitter; a tripped breaker fails fast;
   every path ends in a cited extractive answer or the refusal.
-- **Isolation lives in the index.** Tenant and ACL predicates run in the
-  Chroma `where` / Postgres `WHERE` before the ANN probe, and the server
+- **Isolation lives in the index.** Tenant and ACL predicates are part of the
+  store's own query (Chroma `where` / Postgres `WHERE`), and the server
   overwrites any tenant a caller sends.
 
 ## Status and known limits
@@ -190,8 +205,7 @@ re-syncs and drops the extras.
 - The agent eval and RAGAS scores with Gemini, and a full optimizer run, are
   not recorded yet.
 
-
-Design record: [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) · Roadmap:
+Everything in one place: [`docs/PROJECT.md`](docs/PROJECT.md) · Design record: [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) · Roadmap:
 [`docs/VISION.md`](docs/VISION.md) · Incidents: [`docs/incidents/`](docs/incidents/)
 
 ## Checks
@@ -203,8 +217,8 @@ uv run --no-sync pytest
 uv run --no-sync contextly gate
 ```
 
-CI runs lint, types, tests, golden-set integrity, the quality gate, and a
-Docker build with a health-check smoke test on every pull request.
+CI runs lint, types, tests (also against real Postgres and Redis), golden-set
+integrity, a crash test, the quality gate, and a Docker build with a health-check smoke test on every pull request.
 
 ## License
 
