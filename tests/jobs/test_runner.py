@@ -131,7 +131,7 @@ def test_changing_what_an_upload_stores_needs_a_new_revision():
     word = io.BytesIO()
     document.save(word)
     samples = {
-        "a.md": b"# Handbook\n\n## Refunds\n\nWithin 30 days.\n\n| Plan | Price |\n\n1.2 Shipping\n\nFive days.\n",
+        "a.md": b"# Handbook\n\n## Refunds\n\nWithin 30 days.\n\n| Plan | Price |\n\n1.2 Shipping\n\nFive days.\n\n# Closed on Sundays\n",
         "a.txt": b"\xef\xbb\xbfOPENING HOURS\n\n" + b"We open at nine. " * 120,
         "a.docx": word.getvalue(),
     }
@@ -142,7 +142,7 @@ def test_changing_what_an_upload_stores_needs_a_new_revision():
                 facts = {key: value for key, value in chunk.metadata.items() if key != "ingested_at"}
                 stored.append([chunk.id, chunk.text, facts])
     digest = hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest()[:16]
-    assert (INGEST_REVISION, digest) == (2, "e914aade805e1f97")
+    assert (INGEST_REVISION, digest) == (3, "9858267057fdbaa4")
 
 
 def _without_text(kind: str) -> bytes:
@@ -161,11 +161,11 @@ def _without_text(kind: str) -> bytes:
 @pytest.mark.parametrize(
     ("name", "content"),
     [
-        ("a.md", b""), ("a.txt", b" \n\t\n"), ("a.md", b"# Only a heading\n"),
+        ("a.md", b""), ("a.txt", b" \n\t\n"),
         ("a.txt", b"\xef\xbb\xbf"), ("a.txt", "\u200b".encode()), ("a.md", b"---\n"),
         ("a.pdf", _without_text("pdf")), ("a.docx", _without_text("docx")),
     ],
-    ids=["empty", "blank", "heading", "bom", "zero-width", "rule", "pdf", "docx-empty-table"],
+    ids=["empty", "blank", "bom", "zero-width", "rule", "pdf", "docx-empty-table"],
 )
 def test_a_file_without_text_fails_and_does_not_erase_the_document(rag, tmp_path, name, content):
     indexed = tmp_path / "indexed.md"

@@ -1,7 +1,12 @@
 """The section chunker does not let one heading's text into another chunk."""
 
+import pytest
+
+from contextly.config import Settings
 from contextly.domain import LoadedDocument, Page
 from contextly.ingestion.chunker import chunk_document
+from contextly.ingestion.loaders import load_bytes
+from contextly.ingestion.strategies import SectionAwareChunker, build_chunker, chunker_names
 
 HANDBOOK = """# Company Handbook
 
@@ -88,3 +93,54 @@ def test_numbered_steps_stay_in_the_body():
     assert len(chunks) == 1
     assert "Open the settings panel" in chunks[0].body
     assert chunks[0].metadata["section_title"] == "Document"
+
+
+@pytest.mark.parametrize("chunker", chunker_names())
+@pytest.mark.parametrize(
+    ("text", "facts"),
+    [
+        ("1. Refunds take 30 days\n\n2. Shipping costs 5 dollars\n\nThanks.", ["Refunds take 30 days", "Thanks"]),
+        ("# Parts\n\n## Valve 7 is obsolete\n\n## Valve 8\n\nUse it.\n\n# Open on Mondays", ["Valve 7 is obsolete", "Use it", "Open on Mondays"]),
+        ("CLOSED ON SUNDAYS", ["CLOSED ON SUNDAYS"]),
+        ("Refunds take 30 days\n===\n\nMore\n===\n\ntext", ["Refunds take 30 days", "text"]),
+    ],
+)
+def test_a_heading_with_nothing_under_it_is_indexed(chunker, text, facts):
+    chunks = build_chunker(chunker, Settings()).chunk(load_bytes("a.md", text.encode()))
+    stored = " ".join(chunk.text for chunk in chunks)
+    assert [fact for fact in facts if fact not in stored] == []
+
+
+def test_a_header_repeated_on_every_page_is_indexed_once():
+    pages = [Page(number=n, text=f"ACME CORP CONFIDENTIAL\nUSER MANUAL\nStep {n} is here.") for n in range(1, 31)]
+    chunks = chunk_document(_doc("", pages=pages))
+    assert [chunk.body for chunk in chunks if "Step" not in chunk.body] == ["ACME CORP CONFIDENTIAL"]
+    assert len(chunks) == 31
+
+
+def test_the_same_empty_heading_under_two_parents_is_indexed_twice():
+    chunks = chunk_document(_doc("# Valve 7\n\n## Obsolete\n\n# Valve 8\n\n## Obsolete"))
+    assert [chunk.metadata["section_path"] for chunk in chunks] == ["Valve 7 > Obsolete", "Valve 8 > Obsolete"]
+
+
+@pytest.mark.parametrize("text", ["# Closed on Sundays\n\n---", "# Closed on Sundays\n\n## ***\n\n# Next\n\ntext"])
+def test_a_separator_is_not_text_under_a_heading(text):
+    assert "Closed on Sundays" in chunk_document(_doc(text))[0].body
+
+
+def test_a_very_long_heading_line_is_text():
+    chunks = chunk_document(_doc("# " + "word " * 20_000))
+    assert sum(len(chunk.text) for chunk in chunks) < 200_000
+
+
+def test_offsets_and_pages_around_a_heading_with_nothing_under_it():
+    pages = [Page(number=1, text="# One\nfirst\n# Closed on Sundays"), Page(number=2, text="# Two\nsecond")]
+    chunks = chunk_document(_doc("", pages=pages))
+    joined = "first\nClosed on Sundays\nsecond"
+    assert [joined[chunk.metadata["char_start"] : chunk.metadata["char_end"]] for chunk in chunks] == [chunk.body for chunk in chunks]
+    assert [(chunk.metadata["page_start"], chunk.metadata["page_end"]) for chunk in chunks] == [(1, 1), (1, 1), (2, 2)]
+
+
+def test_a_heading_that_only_introduces_others_is_not_a_chunk():
+    chunks = SectionAwareChunker(800, 0).chunk(load_bytes("a.md", b"# Handbook\n\n## Refunds\n\nWithin 30 days."))
+    assert [(chunk.metadata["section_path"], chunk.body) for chunk in chunks] == [("Handbook > Refunds", "Within 30 days.")]
