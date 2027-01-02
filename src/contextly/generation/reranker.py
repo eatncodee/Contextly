@@ -9,6 +9,7 @@ from typing import Protocol
 
 from contextly.config import Settings
 from contextly.domain import RetrievedChunk
+from contextly.generation.score_cache import CachedScorer, PairScorer, scorer_identity
 from contextly.registry import Registry
 from contextly.retrieval.bm25 import BM25Index
 from contextly.text import token_overlap
@@ -139,17 +140,22 @@ class CrossEncoderReranker:
 
     name = "cross-encoder"
 
-    def __init__(self, model: str, cache_dir: Path) -> None:
+    def __init__(self, model: str, cache_dir: Path, score_cache: Path | None = None) -> None:
         try:
             from fastembed.rerank.cross_encoder import TextCrossEncoder
         except ImportError as exc:
             raise ImportError("RERANKER=cross-encoder needs `uv sync --extra local`") from exc
-        self._model = TextCrossEncoder(model_name=model, cache_dir=str(cache_dir))
+        encoder = TextCrossEncoder(model_name=model, cache_dir=str(cache_dir))
+        self._model: PairScorer = encoder
+        if score_cache:
+            identity = scorer_identity(Path(encoder.model._model_dir), Path(__file__))  # type: ignore[attr-defined]
+            self._model = CachedScorer(encoder, identity, score_cache)
 
     def rerank(self, query: str, hits: list[RetrievedChunk], top_k: int) -> list[RetrievedChunk]:
         if not hits or top_k <= 0:
             return []
-        logits = list(self._model.rerank(query, [hit.text for hit in hits], batch_size=32))
+        # A batch is padded to its longest passage. On the CPUs we measured, padding costs more than batching saves.
+        logits = list(self._model.rerank(query, [hit.text for hit in hits], batch_size=1))
         scored = [
             replace(hit, rerank_score=_sigmoid(logit), signals={**hit.signals, "cross_encoder": float(logit)})
             for hit, logit in zip(hits, logits, strict=True)
@@ -164,7 +170,10 @@ def _sigmoid(value: float) -> float:
 
 RERANKERS: Registry[Reranker] = Registry("reranker")
 RERANKERS.register(
-    "cross-encoder", lambda settings: CrossEncoderReranker(settings.cross_encoder_model, settings.model_cache_dir)
+    "cross-encoder",
+    lambda settings: CrossEncoderReranker(
+        settings.cross_encoder_model, settings.model_cache_dir, settings.rerank_cache_path
+    ),
 )
 RERANKERS.register("none", lambda settings: PassthroughReranker())
 RERANKERS.register(

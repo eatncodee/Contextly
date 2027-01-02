@@ -113,6 +113,9 @@ is present.
 - A store kept one Postgres connection forever, so one restart broke every
   later request. In `pgvector.py`, use `_reading()` and `_writing()`, which
   reconnect. Checked by `tests/indexing/test_pgvector_reconnect.py`.
+- Evaluations ignored files that failed to index, so they could score part of a
+  corpus. Call `.whole()` on the ingest report before scoring. Checked by
+  `tests/test_incomplete_corpus.py`.
 - Two API keys can share a name. Identify a caller by `Principal.key_digest`,
   never by `key_id`. Checked by `tests/interfaces/test_jobs_api.py`.
 - RQ's defaults left a dead worker's job waiting for over 7 minutes, because
@@ -144,3 +147,7 @@ is present.
   `scripts/crash_test.py`.
 - A script committed a merge with conflict markers in it. Checked by the "No
   conflict markers" step in CI.
+- Two Postgres tests shared a collection name or assumed that nothing else takes
+  versions, so they failed when tests ran in parallel. A test names its own
+  collection, queue, and folder, and compares only with values it took itself.
+  Checked by `-n 8` in CI's "Postgres and Redis tests" step.

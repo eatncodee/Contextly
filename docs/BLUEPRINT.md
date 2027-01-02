@@ -104,11 +104,11 @@ outside a registry branches on a strategy name.
 
 | Stage | Setting | Registered |
 | --- | --- | --- |
-| Embedder | `embedding_provider` | `local-hash`, `gemini` |
+| Embedder | `embedding_provider` | `local-hash`, `fastembed`, `gemini` |
 | Chunker | `chunker` | `fixed`, `fixed-overlap`, `section`, `recursive`, `semantic`, `parent-child`, `agentic` |
 | Retriever | `retriever` | `dense`, `bm25`, `hybrid` |
 | Query rewrite | `query_rewrite` | `off`, `heuristic`, `gemini` |
-| Reranker | `reranker` | `hybrid`, `none` |
+| Reranker | `reranker` | `cross-encoder`, `hybrid`, `none` |
 | Generator | `generator` | `auto`, `extractive`, `gemini` |
 
 `contextly components` prints the live list. A **profile** is a TOML file in
@@ -245,6 +245,10 @@ continues. A file whose chunks hold no letter or digit, such as a scanned PDF, i
 failure too (`no_text` for an upload), so it cannot erase a document. Chunk ids for a
 tenant other than `public` are prefixed with the tenant, so two tenants can
 ingest the same file name without overwriting each other.
+
+When a file fails, `contextly ingest` prints its report and exits with status 1,
+and every evaluation (`bench`, `gate`, `compare`, `optimize`, the agent's)
+refuses to score.
 
 ### Embeddings
 
@@ -440,6 +444,12 @@ BM25, so it lies in `[0, 1]`. Chunks with no matching term are not returned.
 `sum(1 / (rrf_k + rank))` with `rrf_k = 60`, normalized so the top hit is 1.
 RRF needs no calibration between cosine and BM25 scales.
 
+Chroma reads chunk metadata in pages of 2,048 for BM25 scans, source lists
+and source deletion. Each page uses the same store-side filter. The existing
+write lock holds the collection steady across offsets. This bounds each
+database read while BM25 still keeps the matching pool in memory. See
+[INC-007](incidents/INC-007-chroma-scan.md).
+
 Each hit keeps the raw per-retriever values in `signals` (`dense`, `bm25`,
 `rrf`). The query log records them.
 
@@ -467,8 +477,9 @@ the query's content words appear in it. Stopwords do not count. The
 `[section path]` prefix is removed before that check.
 
 `none` keeps the retriever's order and truncates to `top_k`. It is the
-baseline the other rerankers are measured against. There is no
-cross-encoder yet.
+baseline the other rerankers are measured against. `cross-encoder` scores each
+question and passage together with a local ONNX model. The production and CI
+profiles use it over 40 candidates.
 
 ### Generator
 
@@ -575,14 +586,37 @@ log works without Langfuse.
 ## Benchmark and quality gate
 
 `evals/k8s/` holds 147 Kubernetes concept pages (CC BY 4.0, pinned commit)
-and `golden.jsonl`, 160 questions: 128 answerable with verbatim
-`{source, quote}` evidence and 32 unanswerable (out-of-scope and
+and `golden.jsonl`, 200 questions, including 160 answerable with verbatim
+`{source, quote}` evidence and 40 unanswerable (out-of-scope and
 grep-verified near-misses). `contextly golden-check` proves every quote is
 an exact substring of its source.
 
+The second benchmark uses 64 [FastAPI pages](../evals/fastapi/SOURCE.md)
+and 120 questions, 80 answerable and 40 unanswerable. Each of the 211
+pages across the two corpora supplies primary evidence. Both datasets run
+through `golden-check` in CI. Each corpus has its own index and ledger.
+The combined benchmark pools per-question scores across these two runs.
+The December 28 run found evidence for 230 of 240 answerable questions at
+rank five or better (95.8% Hit@5, 94.0% Recall@5). With Gemini 3.5 Flash
+Lite and the citation guard, the system declined 80 of 80 unsupported
+questions and 14 of 240 supported ones. The offline production profile
+declined 62 of 80 unsupported questions and 36 of 240 supported ones.
+
+The [question analysis](../results/README.md#question-analysis) compares the
+159 unchanged Kubernetes cases and separates retrieval coverage from refusal
+decisions. The [performance report](../results/performance/README.md) measures
+latency independently of the quality gate. `scripts/bench_latency.py` runs
+the offline production pipeline on the 200 Kubernetes questions. Its
+`--scale` mode times dense and hybrid retrieval of 40 candidates over
+synthetic single-chunk documents with local hash embeddings. Both modes
+use isolated Chroma directories and save individual timing samples.
+
 A retrieved chunk is relevant to an evidence quote when it has the same
-source and contains at least half of the quote's word 3-grams, so one golden
-set scores every chunker. `contextly bench PROFILE...` groups profiles by
+source (or a listed alternative) and matches a contiguous sequence of words
+from the corresponding quote. Quotes of up to eight words require a full
+match. Longer quotes require half the words, rounded up.
+
+`contextly bench PROFILE...` groups profiles by
 index configuration, ingests once per group into a TTL sandbox
 (`sandbox.py`: removed on exit or exception, swept after `ttl` if a process
 dies), and scores:
@@ -597,22 +631,35 @@ dies), and scores:
 | faithfulness | Answer sentences whose content words mostly appear in one retrieved chunk |
 | refusal_accuracy | Unanswerable questions refused |
 | false_refusal_rate | Answerable questions refused |
-| quality | Mean of recall@k, MRR, citation_support × (1 − false_refusal_rate), answer_f1, refusal_accuracy |
+| quality | Mean of recall@k, MRR, citation_support, answer_f1, refusal_accuracy |
 
 Metrics never use the pipeline's own embedder, so profiles are comparable.
-Results upsert `results/ledger.json` (with commit and dataset fingerprint)
-and `results/RESULTS.md`. Per-item details and failure lists
+The default Kubernetes run updates `results/ledger.json` and
+`results/RESULTS.md`. FastAPI runs pass `--ledger results/fastapi/ledger.json`
+because a profile name identifies one row in a ledger. Each row records the
+commit and dataset fingerprint. Local per-item details and failure lists
 (`retrieval_miss`, `false_refusal`, `hallucinated_answer`,
-`unsupported_citation`) go to `results/runs/`. Each item also records the
+`unsupported_citation`) go to `runs/` next to the ledger. Each item also records the
 generation `guard` outcome (`ok`, `retried`, `fallback`, `degraded:<error>`,
 or `abstained:<policy>`).
 
-`contextly gate` runs `profiles/ci.toml` and compares it with
+`scripts/summarize_benchmarks.py` checks matching profile hashes, labels,
+dataset fingerprints and metrics before recomputing pooled scores in
+`results/combined.json`. See [benchmark results](../results/README.md) for
+both corpora and the [earlier run](../results/archive/k8s-160/README.md)
+for the original threshold calibration.
+
+`contextly gate` runs `profiles/ci.toml` on Kubernetes and compares it with
 `results/baseline.json`. Higher-is-better metrics may not drop, and
 `false_refusal_rate` / `error_rate` may not rise, by more than `--tolerance`
 (0.02). CI runs the gate on every pull request, fails the build on a
 regression, and posts the comparison as a PR comment.
-`--update-baseline` records an intended change.
+`--update-baseline` records an intended change. The gate keeps cross-encoder
+scores in `.contextly/rerank.db`, which CI restores between runs, so only
+question and passage pairs it has not scored before reach the model. Changing
+the model's files, its libraries, or `generation/reranker.py` scores everything
+again. `bench` and `--update-baseline` do not use them, because they record
+latencies.
 
 ## Autopilot: diagnose, optimize, learn from traffic
 
@@ -738,9 +785,9 @@ the latter with memory on and ablated, into `results/agent.json`.
 
 ## Deployment
 
-`Dockerfile` builds a slim, non-root image with the `local` and `agent`
-extras and a health check. `compose.yaml` runs it against
-`pgvector/pgvector:pg17` with `profiles/production.toml`. CI builds the
+`Dockerfile` builds a slim, non-root image with the `local`, `agent`,
+and `queue` extras and a health check. `compose.yaml` runs the API and two
+workers with Redis and `pgvector/pgvector:pg17`, using `profiles/production.toml`. CI builds the
 image and smoke-tests `/health` on every pull request.
 
 ## Package layout
@@ -762,7 +809,7 @@ gate.py         CI regression gate against the committed baseline.
 agent/          LangGraph research agent, planner, SQLite memory, agent eval.
 security.py     Principals, API keys, tenant scoping.
 sandbox.py      Disposable index environments with a TTL.
-jobs/           Upload jobs: records and queue port, the runner, the local queue.
+jobs/           Upload jobs: records and queue port, the runner, the local and Redis queues.
 logs.py         Structured events, log context, redaction.
 resilience.py   Retry, circuit breaker, budget, token bucket.
     |
@@ -819,7 +866,8 @@ contains a heading the chunker can see.
 2. The local embedder is hashed n-grams, not a silent call to a hosted model.
    Quality is lower than Gemini. The collection records which one was used.
 3. Reranking defaults to the hybrid scorer. `none` exists as the measured
-   baseline. A cross-encoder is adopted only if the eval ledger shows it wins.
+   baseline. The cross-encoder won on the eval ledger, so the production profile
+   uses it.
 4. The voice assistant's fixed 1000-character window is not the section
    chunker. `section` stays the code default at 800 characters with 120
    characters of overlap inside a section. The process default is `fixed`

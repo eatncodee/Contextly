@@ -101,6 +101,10 @@ class Citation:
         }
 
 
+class IncompleteCorpus(RuntimeError):
+    """Some files of a corpus could not be indexed."""
+
+
 @dataclass
 class IngestReport:
     sources: list[str]
@@ -110,6 +114,12 @@ class IngestReport:
     tenant: str = "public"
     failed: list[dict[str, str]] = field(default_factory=list)
     superseded: list[str] = field(default_factory=list)  # a later upload or delete won
+
+    def whole(self) -> IngestReport:
+        """This report, or an error when a file is missing. Scores on part of a corpus mislead."""
+        if self.failed:
+            raise IncompleteCorpus("; ".join(f"{item['source']}: {item['error']}" for item in self.failed))
+        return self
 
 
 @dataclass

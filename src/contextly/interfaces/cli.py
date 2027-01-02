@@ -221,6 +221,8 @@ def main(argv: list[str] | None = None) -> None:
         _bench(parser, args, settings)
         return
     if args.command == "gate":
+        if not args.update_baseline:  # a baseline records latencies, which cached scores would make wrong
+            settings = replace(settings, rerank_cache_path=Path(".contextly/rerank.db"))
         _gate(parser, args, settings)
         return
     if args.command == "optimize":
@@ -282,6 +284,8 @@ def main(argv: list[str] | None = None) -> None:
                 indent=2,
             )
         )
+        if report.failed:
+            raise SystemExit(1)
         return
 
     if args.command == "query":

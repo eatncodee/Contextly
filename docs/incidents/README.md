@@ -13,6 +13,7 @@ it from coming back.
 | [INC-005](./INC-005-non-atomic-replace.md) | 2026-12-25 | A crash while re-ingesting a document could delete it | Store contract and `SIGKILL` tests in `tests/indexing/test_source_versions.py` |
 | [INC-006](./INC-006-jobs-lost-inside-the-queue.md) | 2026-12-25 | The queue library could lose an accepted upload | Lost-state and outage tests in `tests/jobs/test_redis_queue.py`; `scripts/crash_test.py` fails on too few kills |
 | [INC-008](./INC-008-uploads-lost-content.md) | 2026-12-26 | Uploads lost content and reported success | Files without text in `tests/jobs/test_runner.py`; DOCX tables in `tests/ingestion/test_loaders.py` |
+| [INC-007](./INC-007-chroma-scan.md) | 2026-12-29 | Hybrid retrieval at 100K records exceeded SQLite's variable limit | Paged Chroma reads and a filtered scan test |
 
 ## Template
 
