@@ -131,7 +131,7 @@ def test_changing_what_an_upload_stores_needs_a_new_revision():
     word = io.BytesIO()
     document.save(word)
     samples = {
-        "a.md": b"# Handbook\n\n## Refunds\n\nWithin 30 days.\n\n| Plan | Price |\n\n1.2 Shipping\n\nFive days.\n\n# Closed on Sundays\n",
+        "a.md": b"# Handbook\n\n## Refunds\n\nWithin 30 days.\n\n| Plan | Price |\n\n1.2 Shipping\n\nFive days.\n\n# Closed on Sundays\n\n```\n# comment\n```\n",
         "a.txt": b"\xef\xbb\xbfOPENING HOURS\n\n" + b"We open at nine. " * 120,
         "a.docx": word.getvalue(),
     }
@@ -142,7 +142,7 @@ def test_changing_what_an_upload_stores_needs_a_new_revision():
                 facts = {key: value for key, value in chunk.metadata.items() if key != "ingested_at"}
                 stored.append([chunk.id, chunk.text, facts])
     digest = hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest()[:16]
-    assert (INGEST_REVISION, digest) == (3, "9858267057fdbaa4")
+    assert (INGEST_REVISION, digest) == (4, "db799b7e56e3d8f1")
 
 
 def _without_text(kind: str) -> bytes:

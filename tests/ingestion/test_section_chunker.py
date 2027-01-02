@@ -144,3 +144,47 @@ def test_offsets_and_pages_around_a_heading_with_nothing_under_it():
 def test_a_heading_that_only_introduces_others_is_not_a_chunk():
     chunks = SectionAwareChunker(800, 0).chunk(load_bytes("a.md", b"# Handbook\n\n## Refunds\n\nWithin 30 days."))
     assert [(chunk.metadata["section_path"], chunk.body) for chunk in chunks] == [("Handbook > Refunds", "Within 30 days.")]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "```yaml\n# default value\nreplicas: 3\nNAME READY\n---\n```",
+        "~~~\n# default value\n```\n# still code\n~~~",
+        "  ````sh\n  # default value\n  ```\n  # still code\n  ````",
+    ],
+)
+def test_a_comment_in_a_code_block_is_not_a_heading(block):
+    chunks = chunk_document(_doc(f"# Scaling\n\n## Replicas\n\nSet them so:\n\n{block}\n\nThen apply it.\n\n## Limits\n\nTen."))
+    assert [chunk.metadata["section_path"] for chunk in chunks] == ["Scaling > Replicas", "Scaling > Limits"]
+    assert "# default value" in chunks[0].body
+    assert "Then apply it." in chunks[0].body
+
+
+def test_a_code_block_can_go_on_over_a_page():
+    pages = [Page(number=1, text="# Scaling\n```\n# one"), Page(number=2, text="# two\n```\n# Limits\nTen.")]
+    chunks = chunk_document(_doc("", pages=pages))
+    assert [(chunk.metadata["section_path"], chunk.metadata["page_start"], chunk.metadata["page_end"]) for chunk in chunks] == [
+        ("Scaling", 1, 2), ("Limits", 2, 2),
+    ]
+
+
+def test_lines_of_tildes_in_plain_text_are_not_code():
+    text = "~~~~~~~~\nREFUND POLICY\n~~~~~~~~\n30 days.\n~~~~~~~~\nSHIPPING COSTS\n~~~~~~~~\n5 dollars."
+    chunks = chunk_document(_doc(text, file_type="txt"))
+    assert [chunk.metadata["section_title"] for chunk in chunks if chunk.metadata["section_level"]] == ["REFUND POLICY", "SHIPPING COSTS"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "```\n# Refunds\n\n30 days.",
+        "```inline``` code\n\n# Refunds\n\n30 days.\n\n```\ncode\n```",
+        "```sh\nnever closed\n\n# Refunds\n\n30 days.\n\n```yaml\na: 1\n```",
+        "```sh\nnever closed\n\n# Refunds\n\n30 days.\n\n- ```\n  a: 1\n  ```",
+        "- ```sh\n  # one\n  ```\n\n# Refunds\n\n30 days.\n\n```yaml\n# two\n```",
+        "1. ```\n   # one\n   ```\n\n# Refunds\n\n30 days.\n\n```\n# two\n```",
+    ],
+)
+def test_a_fence_that_does_not_open_a_block_hides_no_heading(text):
+    assert chunk_document(_doc(text))[-1].metadata["section_title"] == "Refunds"
