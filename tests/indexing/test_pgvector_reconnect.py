@@ -1,6 +1,7 @@
 """A store outlives its Postgres connections."""
 
 import os
+import uuid
 
 import psycopg
 import pytest
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="DATA
 def client(tmp_path):
     settings = Settings(
         embedding_provider="local-hash", vector_store="pgvector", database_url=os.environ["DATABASE_URL"],
-        collection_name="reconnect", generator="extractive", upload_dir=tmp_path / "uploads",
+        collection_name=f"reconnect_{uuid.uuid4().hex[:8]}", generator="extractive", upload_dir=tmp_path / "uploads",
     )
     opened = TestClient(create_app(settings), raise_server_exceptions=False)
     yield opened
@@ -46,10 +47,10 @@ def test_an_unreachable_database_answers_503(client, monkeypatch):
     store = client.app.state.rag.store
     _drop_connections(store)
 
-    def refuse():
+    def refuse(dsn):
         raise TransientError("down")
 
-    monkeypatch.setattr(store, "_dial", refuse)
+    monkeypatch.setattr("contextly.indexing.pgvector._dial", refuse)
     for reply in (
         client.post("/query", json={"question": "refunds"}),
         client.post("/ingest", files={"file": ("a.md", b"# A")}),

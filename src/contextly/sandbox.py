@@ -6,9 +6,9 @@ including on an exception. While a sandbox is open, a heartbeat renews its
 expiry, so a run longer than the TTL is never swept by a concurrent run. A
 process that dies stops the heartbeat and leaves a manifest that expires;
 `sweep` removes every expired sandbox directory, and opening a new sandbox
-sweeps first, so leaked local indexes cannot accumulate. Remote state (a
-pgvector table) is dropped by `on_close`; a table leaked by a killed
-process is not swept and must be dropped by hand.
+sweeps first, so leaked local indexes cannot accumulate. A pgvector table is
+dropped on exit too; one leaked by a killed process is not swept and must be
+dropped by hand.
 """
 
 from __future__ import annotations
@@ -21,10 +21,11 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from contextly.config import Settings
+from contextly.indexing.base import drop_temporary_collection
 from contextly.logs import get_logger
 
 logger = get_logger(__name__)
@@ -38,29 +39,27 @@ class Sandbox:
     id: str
     path: Path
     expires_at: float
+    used: list[Settings] = field(default_factory=list, compare=False, repr=False)
 
     def settings(self, base: Settings) -> Settings:
-        """`base` pointed at this sandbox's own Chroma directory and collection name."""
-        return replace(
+        """`base` pointed at this sandbox's own Chroma directory and collection, removed on exit."""
+        own = replace(
             base,
             chroma_path=self.path / "chroma",
             collection_name=f"sbx_{self.id}",
             query_log_path=None,
         )
+        self.used.append(own)
+        return own
 
 
 @contextmanager
 def sandbox(
     ttl_seconds: float = 3600,
     root: Path = DEFAULT_ROOT,
-    on_close: Callable[[Sandbox], None] | None = None,
     clock: Callable[[], float] = time.time,
 ) -> Iterator[Sandbox]:
-    """Yield a fresh sandbox and always remove it afterwards.
-
-    `on_close` runs before the directory is deleted. Use it to drop remote
-    state, such as a pgvector table, that the directory does not hold.
-    """
+    """Yield a fresh sandbox and always remove it afterwards."""
     sweep(root, clock=clock)
     box = _create(root, ttl_seconds, clock)
     stop = threading.Event()
@@ -71,8 +70,8 @@ def sandbox(
     finally:
         stop.set()
         try:
-            if on_close is not None:
-                on_close(box)
+            for settings in {(item.resolved_vector_store(), item.database_url): item for item in box.used}.values():
+                drop_temporary_collection(settings)
         finally:
             shutil.rmtree(box.path, ignore_errors=True)
 

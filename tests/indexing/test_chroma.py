@@ -71,3 +71,41 @@ def test_switching_gemini_models_at_the_same_width_is_a_mismatch(tmp_path: Path)
     ChromaStore(old, first)
     with pytest.raises(IndexMismatch):
         ChromaStore(new, second)
+
+
+def test_batched_reads_keep_every_visible_chunk_once(tmp_path: Path, monkeypatch):
+    from contextly.indexing.filters import MetadataFilter
+
+    store = ChromaStore(_settings(tmp_path), HashEmbedder())
+    chunks = [
+        Chunk(str(i), f"text {i}", f"text {i}", {"source": "notes.md", "tenant_id": tenant})
+        for i, tenant in enumerate("abaabab" * 4)
+    ]
+    store.upsert(chunks, store.embedder.embed_documents([chunk.text for chunk in chunks]))
+    mine = {chunk.id for chunk in chunks if chunk.metadata["tenant_id"] == "a"}
+    get = store.collection.get
+    batches = []
+
+    def bounded_get(**kwargs):
+        if "ids" in kwargs:
+            assert set(kwargs["ids"]) <= mine
+            batches.append(len(kwargs["ids"]))
+        else:
+            assert kwargs["where"] == {"tenant_id": "a"}
+            assert kwargs["include"] == []
+        return get(**kwargs)
+
+    for size, expected in ((2, [2] * 8), (1, [1] * 16)):
+        with monkeypatch.context() as patch:
+            patch.setattr(store.client, "get_max_batch_size", lambda size=size: size)
+            patch.setattr(store.collection, "get", bounded_get)
+            hits = store.scan(MetadataFilter(tenant="a"))
+            assert sorted((hit.id, hit.text) for hit in hits) == sorted((key, f"text {key}") for key in mine)
+            assert store.list_sources(tenant="a")[0]["chunks"] == len(mine)
+            assert batches == expected * 2
+            batches.clear()
+    assert len(store.scan()) == len(chunks)
+    with monkeypatch.context() as patch:
+        patch.setattr(store.client, "get_max_batch_size", lambda: 2)
+        assert store.delete_source("notes.md", tenant="a") == len(mine)
+    assert {hit.id for hit in store.scan()} == {chunk.id for chunk in chunks} - mine

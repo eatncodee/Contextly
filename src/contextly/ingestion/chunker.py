@@ -13,6 +13,8 @@ _MARKDOWN = re.compile(r"^(#{1,6})\s+(\S.*)$")
 _NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)(?:[.)])?\s+(\S.{0,120})$")
 _ALL_CAPS = re.compile(r"^[A-Z][A-Z0-9][A-Z0-9 \-:&/]{2,70}$")
 _PAGE = re.compile(r"^@@PAGE:(\d+)@@$")
+_FENCE = re.compile(r"^\s*((?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})\s*(.*)$")
+MAX_HEADING = 200
 
 
 @dataclass
@@ -91,8 +93,10 @@ def chunk_document(
 def _sections(document: LoadedDocument) -> list[_Section]:
     marked = _marked_text(document)
     lines = marked.splitlines()
+    code = _code_lines(lines, markdown=document.file_type == "md")
     stack: list[_Heading] = []
     sections: list[_Section] = []
+    paths: set[str] = set()
     current_title = "Document"
     current_level = 0
     current_path = "Document"
@@ -103,15 +107,23 @@ def _sections(document: LoadedDocument) -> list[_Section]:
     page_start = page
     page_end = page
 
-    def flush() -> None:
-        nonlocal buffer, section_start, page_start, page_end
+    def flush(next_level: int = 0) -> None:
+        nonlocal buffer, section_start, page_start, page_end, char_cursor
         body = "\n".join(buffer).strip()
         buffer = []
+        if not _has_words(body) and stack and next_level <= current_level and current_path not in paths:
+            # No section below carries this heading in its path, so its text would be lost.
+            # Once per path, because a page header can repeat on every page.
+            if not body:
+                page_end = page_start
+            body = f"{current_title}\n{body}".strip()
+            char_cursor += len(current_title) + 1
         if not body:
             section_start = char_cursor
             page_start = page
             page_end = page
             return
+        paths.add(current_path)
         sections.append(
             _Section(
                 title=current_title,
@@ -137,11 +149,11 @@ def _sections(document: LoadedDocument) -> list[_Section]:
             index += 1
             continue
 
-        heading = _heading_at(lines, index)
+        heading = None if code[index] else _heading_at(lines, index)
         if heading is not None and (buffer or stack or heading.level > 0):
             # A heading ends the previous body. Underline headings consume
             # the next line as well.
-            flush()
+            flush(heading.level)
             while stack and stack[-1].level >= heading.level:
                 stack.pop()
             stack.append(heading)
@@ -178,9 +190,36 @@ def _marked_text(document: LoadedDocument) -> str:
     return "\n".join(parts)
 
 
+def _code_lines(lines: list[str], markdown: bool) -> bytearray:
+    """Flags the lines in fenced code blocks, where `# text` is a comment.
+
+    A fence that is never closed opens nothing. Markdown would run it to the end
+    of the document, and one stray fence would then hide every later heading.
+    """
+    code = bytearray(len(lines))
+    start, opening = 0, ""
+    for index, line in enumerate(lines):
+        fence = _FENCE.match(line)
+        if fence is None:
+            continue
+        bullet, marks, info = fence.groups()
+        if marks[0] == "~" and not markdown:
+            continue  # a separator in plain text
+        opens = bool(bullet or info)
+        if not opening or (opens and marks.startswith(opening)):
+            start, opening = index, marks
+        elif marks.startswith(opening):
+            code[start : index + 1] = b"\1" * (index + 1 - start)
+            opening = ""
+    return code
+
+
 def _heading_at(lines: list[str], index: int) -> _Heading | None:
     line = lines[index].strip()
-    if not line or _PAGE.match(line):
+    if not _has_words(line) or line.startswith("|") or _PAGE.match(line):
+        return None
+    # Every chunk of a section repeats its heading.
+    if len(line) > MAX_HEADING:
         return None
     markdown = _MARKDOWN.match(line)
     if markdown:
@@ -214,6 +253,10 @@ def _section_keys(path: str) -> list[str]:
         if title and title not in keys:
             keys.append(title)
     return keys
+
+
+def _has_words(text: str) -> bool:
+    return any(map(str.isalnum, text))
 
 
 def _followed_by_blank(lines: list[str], index: int) -> bool:

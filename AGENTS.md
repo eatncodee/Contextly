@@ -102,17 +102,33 @@ is present.
   `jobs/runner.py` `INGEST_SETTINGS`, and `INGEST_REVISION` raised when ingest
   code changes what is stored. `tests/jobs/test_runner.py` fails until a new
   setting is classified.
+- Uploading a scan or a blank file over a document erased it and reported
+  success, and tables in DOCX files were dropped. Content that is lost must be
+  an error. Checked by
+  `test_a_file_without_text_fails_and_does_not_erase_the_document` and
+  `test_docx_tables_are_read_where_they_stand`.
+- Comments in code blocks were taken for headings, so one chunk in five of the
+  evaluation corpus was cited under a section that does not exist. No golden-set
+  metric looks at section paths. Checked by
+  `test_a_comment_in_a_code_block_is_not_a_heading`.
 - A cleanup deleted every old folder in a configurable directory. Delete only
   what the code itself created, matched by name and content. Checked by
   `tests/jobs/test_uploads.py`.
 - Uploads over 5,461 chunks failed on Chroma, and an index over 32,766 chunks
-  could not be listed (INC-007). Small fixtures hid both. In `chroma.py`, read
+  could not be listed (INC-009). Small fixtures hid both. In `chroma.py`, read
   rows through `_get` and write through `upsert`, which work in batches and stay
   consistent. Checked by `test_no_operation_exceeds_what_chroma_takes_at_once`
   and `test_a_read_during_a_replace_never_misses_the_document`.
 - A store kept one Postgres connection forever, so one restart broke every
   later request. In `pgvector.py`, use `_reading()` and `_writing()`, which
   reconnect. Checked by `tests/indexing/test_pgvector_reconnect.py`.
+- Evaluations ignored files that failed to index, so they could score part of a
+  corpus. Call `.whole()` on the ingest report before scoring. Checked by
+  `tests/test_incomplete_corpus.py`.
+- `optimize` and the agent evaluation left a table with document text in Postgres
+  after every run, because each caller had to remember the cleanup. A sandbox now
+  drops what its `settings()` handed out. Checked by
+  `tests/test_evaluations_leave_nothing.py`.
 - Two API keys can share a name. Identify a caller by `Principal.key_digest`,
   never by `key_id`. Checked by `tests/interfaces/test_jobs_api.py`.
 - RQ's defaults left a dead worker's job waiting for over 7 minutes, because
@@ -144,3 +160,7 @@ is present.
   `scripts/crash_test.py`.
 - A script committed a merge with conflict markers in it. Checked by the "No
   conflict markers" step in CI.
+- Two Postgres tests shared a collection name or assumed that nothing else takes
+  versions, so they failed when tests ran in parallel. A test names its own
+  collection, queue, and folder, and compares only with values it took itself.
+  Checked by `-n 8` in CI's "Postgres and Redis tests" step.

@@ -1,4 +1,4 @@
-# INC-007: Large documents and large indexes failed on Chroma
+# INC-009: Large documents and large indexes failed on Chroma
 
 - **Date:** 2026-12-26
 - **Severity:** S2 (feature down)

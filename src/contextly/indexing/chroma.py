@@ -333,18 +333,19 @@ class ChromaStore:
 
     def reset(self) -> Path:
         """Delete the on-disk Chroma directory. The next call reopens an empty HNSW index."""
-        path = Path(self.settings.chroma_path)
-        # The whole directory goes, so every collection in it does too.
-        for (directory, _), ledger in list(_LEDGERS.items()):
-            if directory == path.resolve():
-                ledger.sources.clear()
-        self._client = None
-        self._collection = None
-        _release_chroma_clients()
-        if path.exists():
-            shutil.rmtree(path)
-        self._bump()
-        return path
+        with _WRITES:
+            path = Path(self.settings.chroma_path)
+            # The whole directory goes, so every collection in it does too.
+            for (directory, _), ledger in list(_LEDGERS.items()):
+                if directory == path.resolve():
+                    ledger.sources.clear()
+            self._client = None
+            self._collection = None
+            _release_chroma_clients()
+            if path.exists():
+                shutil.rmtree(path)
+            self._bump()
+            return path
 
     def search(
         self,
