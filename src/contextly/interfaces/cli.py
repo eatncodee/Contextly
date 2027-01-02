@@ -87,7 +87,10 @@ def main(argv: list[str] | None = None) -> None:
     agent_eval.add_argument("--corpus", type=Path, default=Path("evals/k8s/corpus"))
     agent_eval.add_argument("--golden", type=Path, default=Path("evals/k8s/golden.jsonl"))
     agent_eval.add_argument("--followups", type=Path, default=Path("evals/k8s/agent_followups.jsonl"))
-    agent_eval.add_argument("--out", type=Path, default=Path("results/agent.json"))
+    agent_eval.add_argument("--split", choices=("development", "sealed"),
+                            help="Run the frozen agent benchmark offline instead, with the production profile unless "
+                                 "--profile is given. JSON goes to stdout, and to --out when it is given")
+    agent_eval.add_argument("--out", type=Path, help="Default: results/agent.json, or stdout only with --split")
 
     opt = sub.add_parser("optimize", help="Search pipeline configs on a dev split; verify the winner on held-out test items")
     opt.add_argument("--base", type=Path, default=Path("profiles/autopilot-base.toml"))
@@ -198,6 +201,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.profile and not args.profile.exists():
         parser.error(f"profile not found: {args.profile}")
+    if args.command == "agent-eval" and args.split:
+        _agent_benchmark(parser, args)
+        return
     settings = load_settings(args.profile)
     # One-shot commands stay quiet unless asked: `bench` alone would log 160 queries per profile.
     default_level = "INFO" if args.command in {"serve", "worker"} else "WARNING"
@@ -495,6 +501,25 @@ def _gate(parser: argparse.ArgumentParser, args: argparse.Namespace, settings) -
         raise SystemExit(1)
 
 
+def _agent_benchmark(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    import sys
+
+    from contextly.agent.benchmark import benchmark_settings, load_split, report, run_tasks
+
+    configure_logging("WARNING", "text")
+    try:
+        settings = benchmark_settings(args.profile or Path("profiles/production.toml"))
+        tasks = load_split(args.split)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    outcomes = run_tasks(settings, tasks, progress=lambda done, total: print(f"{done}/{total}", file=sys.stderr))
+    text = json.dumps(report(args.split, settings, outcomes), indent=2) + "\n"
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text, encoding="utf-8")
+    print(text, end="")
+
+
 def _agent_eval(args: argparse.Namespace, settings) -> None:
     from dataclasses import asdict
 
@@ -506,6 +531,7 @@ def _agent_eval(args: argparse.Namespace, settings) -> None:
         tasks += load_followups(args.followups)
     results = run_agent_eval(settings, args.corpus, tasks)
     summary = summarize(results)
+    args.out = args.out or Path("results/agent.json")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps({"profile": settings.profile or "env", "summary": summary}, indent=2) + "\n", encoding="utf-8")
     details = args.out.parent / "runs" / "agent.json"
