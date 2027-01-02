@@ -21,11 +21,17 @@ def test_sandbox_is_removed_on_exit_and_on_error(tmp_path: Path):
     assert not failing.path.exists()
 
 
-def test_on_close_runs_before_removal(tmp_path: Path):
-    seen: list[bool] = []
-    with sandbox(root=tmp_path, on_close=lambda box: seen.append(box.path.exists())):
-        pass
-    assert seen == [True]
+def test_a_database_that_is_gone_at_the_end_does_not_replace_the_result_or_the_error(tmp_path: Path, caplog):
+    base = Settings(vector_store="pgvector", database_url="postgresql://user:secret@127.0.0.1:1/none")
+    with sandbox(root=tmp_path) as box:
+        box.settings(base)
+    assert not box.path.exists()
+    assert [record.message for record in caplog.records] == ["sandbox.drop_failed"]
+    assert "secret" not in repr(box)
+    with pytest.raises(ValueError, match="the real problem"), sandbox(root=tmp_path) as box:
+        box.settings(base)
+        raise ValueError("the real problem")
+    assert not box.path.exists()
 
 
 def test_sweep_removes_only_expired_sandboxes(tmp_path: Path):

@@ -111,6 +111,10 @@ is present.
 - Evaluations ignored files that failed to index, so they could score part of a
   corpus. Call `.whole()` on the ingest report before scoring. Checked by
   `tests/test_incomplete_corpus.py`.
+- `optimize` and the agent evaluation left a table with document text in Postgres
+  after every run, because each caller had to remember the cleanup. A sandbox now
+  drops what its `settings()` handed out. Checked by
+  `tests/test_evaluations_leave_nothing.py`.
 - Two API keys can share a name. Identify a caller by `Principal.key_digest`,
   never by `key_id`. Checked by `tests/interfaces/test_jobs_api.py`.
 - RQ's defaults left a dead worker's job waiting for over 7 minutes, because

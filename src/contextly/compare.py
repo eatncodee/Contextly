@@ -17,6 +17,7 @@ from pathlib import Path
 from contextly.app import ProductionRAG
 from contextly.config import Settings
 from contextly.domain import EvalReport
+from contextly.indexing.base import drop_temporary_collection
 from contextly.indexing.filters import MetadataFilter
 from contextly.ingestion.strategies import BUILTIN_CHUNKERS
 
@@ -38,12 +39,12 @@ def evaluate_chunker(
             chunker=name,
             collection_name=f"compare_{name}_{uuid.uuid4().hex[:12]}",
         )
-        rag = ProductionRAG(tuned)
         try:
+            rag = ProductionRAG(tuned)
             ingested = rag.ingest(corpus).whole()
             reports = [_score(rag, sample, evaluator) for sample in samples]
         finally:
-            rag.reset()
+            drop_temporary_collection(tuned)
     return _summarize(name, ingested.chunks_written, reports)
 
 
