@@ -327,7 +327,15 @@ version. Writes use their own connection, so waiting for that lock does not
 hold up searches. Chroma has no transactions and supports one writing process.
 It adds the new chunks before removing the old ones, so a crash in between
 leaves both versions searchable, the old one under its old ACL, until the
-source is ingested again.
+source is ingested again. It also limits the size of one write (5,461 chunks
+with the usual SQLite), so a larger document goes in as several. Searches can
+see part of it meanwhile. If a write fails, the old document is put back as it
+was. If only removing the old chunks fails, both versions stay. A full disk can
+stop the undo too. Part of the new document then stays beside the old one, and
+chunks that both share may get the new ACL, sometimes only after a later write,
+so some readers can lose them. Somebody who can read both versions has to upload
+the document again. Listing documents or keyword search over more than 32,766
+chunks waits for a running write.
 
 `next_version()` orders writes by when they were accepted, not by when they
 finish. The store remembers the version and content fingerprint of each source
@@ -461,11 +469,12 @@ BM25, so it lies in `[0, 1]`. Chunks with no matching term are not returned.
 `sum(1 / (rrf_k + rank))` with `rrf_k = 60`, normalized so the top hit is 1.
 RRF needs no calibration between cosine and BM25 scales.
 
-Chroma reads chunk metadata in pages of 2,048 for BM25 scans, source lists
-and source deletion. Each page uses the same store-side filter. The existing
-write lock holds the collection steady across offsets. This bounds each
-database read while BM25 still keeps the matching pool in memory. See
-[INC-007](incidents/INC-007-chroma-scan.md).
+For BM25 scans, source lists and source deletion, Chroma reads up to 32,766
+matching chunks in one call. Above that it reads the ids first and then the
+rows in batches, holding the write lock so that no document goes missing in
+between. Each read uses the same store-side filter. BM25 still keeps the
+matching pool in memory. See [INC-007](incidents/INC-007-chroma-scan.md) and
+[INC-009](incidents/INC-009-chroma-size-limits.md).
 
 Each hit keeps the raw per-retriever values in `signals` (`dense`, `bm25`,
 `rrf`). The query log records them.
@@ -741,6 +750,7 @@ A line is one named event plus facts, and carries `request_id`, `tenant`, or
 | `answer.degraded`, `answer.model_failed`, `llm.retry` | The model path retried or fell back |
 | `breaker.opened`, `breaker.half_open`, `breaker.closed` | Circuit changes |
 | `agent.finished`, `agent.tool_failed`, `agent.planner_failed` | Agent runs |
+| `index.undo_failed` | A failed write on Chroma could not be undone, so part of it stays in the index |
 | `app.ready`, `index.reset`, `source.deleted`, `sandbox.expired`, `auth.disabled` | Lifecycle |
 
 Logs never hold questions, answers, document text, filenames, API keys, or
