@@ -180,7 +180,7 @@ def _marked_text(document: LoadedDocument) -> str:
 
 def _heading_at(lines: list[str], index: int) -> _Heading | None:
     line = lines[index].strip()
-    if not line or _PAGE.match(line):
+    if not line or line.startswith("|") or _PAGE.match(line):
         return None
     markdown = _MARKDOWN.match(line)
     if markdown:

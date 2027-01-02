@@ -17,7 +17,7 @@ from contextly.domain import Chunk, IngestReport
 from contextly.indexing.base import SourceForbidden, VectorIndex, WriteOutcome
 from contextly.indexing.embeddings import Embedder
 from contextly.indexing.filters import PUBLIC_ACL
-from contextly.ingestion.loaders import document_id, load_document, load_path
+from contextly.ingestion.loaders import NoText, document_id, load_document, load_path
 from contextly.ingestion.strategies import ChunkingStrategy, SectionAwareChunker
 from contextly.logs import get_logger
 
@@ -56,11 +56,13 @@ def ingest_file(
     document = load_document(path, source=source)
     loaded = clock()
     chunks = chunker.chunk(document)
+    if not any(char.isalnum() for chunk in chunks for char in chunk.body):
+        raise NoText("No text to index was found in this file.")
     updated = datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     for chunk in chunks:
         _stamp(chunk, tenant, groups, updated)
     chunked = clock()
-    embeddings = embedder.embed_documents([chunk.text for chunk in chunks]) if chunks else []
+    embeddings = embedder.embed_documents([chunk.text for chunk in chunks])
     embedded = clock()
     outcome = store.replace_source(source, tenant, chunks, embeddings, version, fingerprint, writer_groups)
     finished = clock()

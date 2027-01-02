@@ -102,6 +102,11 @@ is present.
   `jobs/runner.py` `INGEST_SETTINGS`, and `INGEST_REVISION` raised when ingest
   code changes what is stored. `tests/jobs/test_runner.py` fails until a new
   setting is classified.
+- Uploading a scan or a blank file over a document erased it and reported
+  success, and tables in DOCX files were dropped. Content that is lost must be
+  an error. Checked by
+  `test_a_file_without_text_fails_and_does_not_erase_the_document` and
+  `test_docx_tables_are_read_where_they_stand`.
 - A cleanup deleted every old folder in a configurable directory. Delete only
   what the code itself created, matched by name and content. Checked by
   `tests/jobs/test_uploads.py`.

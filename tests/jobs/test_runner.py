@@ -1,15 +1,23 @@
 """One job: what it writes, what it skips, and which failures are worth retrying."""
 
+import hashlib
+import io
+import json
 from dataclasses import fields, replace
 from pathlib import Path
 
 import psycopg
 import pytest
+from docx import Document
+from pypdf import PdfWriter
 
 from contextly.app import ProductionRAG
 from contextly.config import Settings
+from contextly.ingestion.loaders import load_bytes
+from contextly.ingestion.pipeline import ingest_file
+from contextly.ingestion.strategies import build_chunker, chunker_names
 from contextly.jobs.base import ERROR_MESSAGES, IngestJob, JobFailed
-from contextly.jobs.runner import _PERMANENT, INGEST_SETTINGS, fingerprint
+from contextly.jobs.runner import _PERMANENT, INGEST_REVISION, INGEST_SETTINGS, fingerprint
 from contextly.resilience import TransientError
 from contextly.security import Principal
 
@@ -110,6 +118,64 @@ def test_a_damaged_file_fails_for_good_and_keeps_the_old_version(rag, tmp_path, 
     with pytest.raises(JobFailed) as failed:
         rag.run_job(job)
     assert failed.value.code == code
+
+
+def test_changing_what_an_upload_stores_needs_a_new_revision():
+    """If the hash changed on purpose, raise INGEST_REVISION and update both here."""
+    document = Document()
+    document.add_paragraph("Prices")
+    table = document.add_table(rows=3, cols=2)
+    table.cell(0, 1).text = "45 USD"
+    table.cell(0, 0).merge(table.cell(1, 0)).text = "Gold plan"
+    table.cell(1, 0).merge(table.cell(2, 0)).add_paragraph("with support " * 12)
+    word = io.BytesIO()
+    document.save(word)
+    samples = {
+        "a.md": b"# Handbook\n\n## Refunds\n\nWithin 30 days.\n\n| Plan | Price |\n\n1.2 Shipping\n\nFive days.\n",
+        "a.txt": b"\xef\xbb\xbfOPENING HOURS\n\n" + b"We open at nine. " * 120,
+        "a.docx": word.getvalue(),
+    }
+    stored = []
+    for name, content in samples.items():
+        for chunker in chunker_names():
+            for chunk in build_chunker(chunker, Settings()).chunk(load_bytes(name, content)):
+                facts = {key: value for key, value in chunk.metadata.items() if key != "ingested_at"}
+                stored.append([chunk.id, chunk.text, facts])
+    digest = hashlib.sha256(json.dumps(stored, sort_keys=True).encode()).hexdigest()[:16]
+    assert (INGEST_REVISION, digest) == (2, "e914aade805e1f97")
+
+
+def _without_text(kind: str) -> bytes:
+    content = io.BytesIO()
+    if kind == "pdf":
+        writer = PdfWriter()
+        writer.add_blank_page(300, 300)
+        writer.write(content)
+    else:
+        document = Document()
+        document.add_table(rows=2, cols=2)
+        document.save(content)
+    return content.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("a.md", b""), ("a.txt", b" \n\t\n"), ("a.md", b"# Only a heading\n"),
+        ("a.txt", b"\xef\xbb\xbf"), ("a.txt", "\u200b".encode()), ("a.md", b"---\n"),
+        ("a.pdf", _without_text("pdf")), ("a.docx", _without_text("docx")),
+    ],
+    ids=["empty", "blank", "heading", "bom", "zero-width", "rule", "pdf", "docx-empty-table"],
+)
+def test_a_file_without_text_fails_and_does_not_erase_the_document(rag, tmp_path, name, content):
+    indexed = tmp_path / "indexed.md"
+    indexed.write_bytes(b"# A\n\nfirst")
+    ingest_file(indexed, name, rag.store, rag.embedder, rag.chunker, rag.store.next_version())
+    before = _texts(rag)
+    with pytest.raises(JobFailed) as failed:
+        rag.run_job(_job(rag, tmp_path, content, name=name))
+    assert failed.value.code == "no_text"
+    assert _texts(rag) == before != ""
 
 
 @pytest.mark.parametrize("error", [TransientError("x"), psycopg.OperationalError("x"), ConnectionResetError(), TimeoutError()])
