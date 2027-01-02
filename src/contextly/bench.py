@@ -129,7 +129,7 @@ def _run_group(
         writer = ProductionRAG(box.settings(members[0]))
         holder["rag"] = writer
         started = time.perf_counter()
-        report = writer.ingest(corpus)
+        report = writer.ingest(corpus).whole()
         ingest_seconds = time.perf_counter() - started
         if progress:
             progress(f"indexed {report.chunks_written} chunks with {report.chunker} in {ingest_seconds:.1f}s")

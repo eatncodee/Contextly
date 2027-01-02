@@ -240,6 +240,10 @@ continues. Chunk ids for a
 tenant other than `public` are prefixed with the tenant, so two tenants can
 ingest the same file name without overwriting each other.
 
+When a file fails, `contextly ingest` prints its report and exits with status 1,
+and every evaluation (`bench`, `gate`, `compare`, `optimize`, the agent's)
+refuses to score.
+
 ### Embeddings
 
 - `gemini`: `gemini-embedding-001` through the Google GenAI client, batched,
